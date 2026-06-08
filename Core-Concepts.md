@@ -50,6 +50,8 @@ MuxCore replaces the separate programs with a **single platform** where everythi
 
 Instead of six programs that barely know about each other, you have one platform where every module can see what every other module is doing. A download finishes → the media manager imports it → the transcoder optimizes it → notification goes out. All without hardcoded paths or fragile integrations.
 
+> **⚠️ Beta software notice:** MuxCore is pre-1.0 beta software under active development. Some features described on this page — particularly automated module failover and task redistribution — are architecturally designed but not yet implemented. The WorkerPool service is nil in the current build. When a node dies, its modules stop until the node recovers. Automated recovery is planned for pre-1.0.
+
 ---
 
 ## The Fabric Metaphor
@@ -72,7 +74,7 @@ This is the most important rule in MuxCore:
 
 > **If adding a new media type requires changing the core platform, the architecture is wrong.**
 
-Core — the loom — knows nothing about movies, TV shows, music, books, or any specific media type. It provides eight basic services (event routing, storage, scheduling, module discovery, etc.) and nothing more. Everything specific to a media type lives in modules and their contracts.
+Core — the loom — knows nothing about movies, TV shows, music, books, or any specific media type. It provides the base infrastructure (event bus, module registry, HTTP server, gRPC mesh, storage orchestrator, audit pipeline) and nothing more. Everything specific to a media type lives in modules and their contracts.
 
 This means:
 - Adding support for VR180 video? Write a module, core doesn't change.
@@ -104,7 +106,7 @@ task := DownloadTask{
 
 ### Pattern 2: Discovery, Not Pre-Wiring
 
-Core provides eight essential services to every module (event bus, registry, storage, etc.). Everything else — secrets, databases, caches, metrics, tracing — modules discover at runtime by asking "who can do X?"
+Core provides base infrastructure to every module (event bus, registry, storage, gRPC mesh). Everything else — secrets, databases, caches, metrics, tracing — modules discover at runtime by asking "who can do X?"
 
 ```
 Module asks: "Who provides secrets?"
@@ -214,7 +216,9 @@ Module-to-module calls are protected by policy — modules declare who they are,
 
 ## Cross-Node Module Tracking
 
-When MuxCore runs as a cluster (multiple core instances across machines), every node tracks which modules are running where. This is what makes the mesh routing and module failover work.
+> **⚠️ Beta status:** The heartbeat-based module tracking mechanism described below is implemented and working. However, automated module failover (modules reconnecting to a surviving node when their host dies) depends on WorkerPool, which is not yet implemented (planned for pre-1.0). When a node dies today, its modules stop until the node recovers.
+
+When MuxCore runs as a cluster (multiple core instances across machines), every node tracks which modules are running where. This is what makes the mesh routing work.
 
 ### How It Works
 
@@ -233,18 +237,17 @@ When MuxCore runs as a cluster (multiple core instances across machines), every 
 3. Core-1's module list is removed alongside its node entry. The mesh stops routing calls to it.
 4. A `TYPE_NODE_LEFT` cluster event fires, notifying any watchers.
 
-### Module Failover
+### Module Failover (Planned)
 
-If `transcoder-ffmpeg` was running on core-1 and core-1 dies:
+The architecture for automated module failover is designed but not yet implemented:
 
-1. Core-1 gets evicted after 30s. `transcoder-ffmpeg` disappears from the cluster module map.
-2. `transcoder-ffmpeg` itself detects its gRPC connection to core-1 is broken.
-3. It queries `Members()` on any surviving core to find a new home.
-4. It connects to core-2, calls `Register()`, and resumes operation.
-5. Core-2's next heartbeat advertises `transcoder-ffmpeg` in its module list.
-6. Core-3 receives the heartbeat and updates its routing table.
+1. `transcoder-ffmpeg` detects its gRPC connection to core-1 is broken.
+2. It queries `Members()` on any surviving core to find a new home.
+3. It connects to core-2, calls `Register()`, and resumes operation.
+4. Core-2's next heartbeat advertises `transcoder-ffmpeg` in its module list.
+5. Other modules never notice the failover — they keep calling "transcoder-ffmpeg."
 
-The mesh now routes `transcoder-ffmpeg` calls to core-2. Other modules never noticed the failover — they were calling "transcoder-ffmpeg" the whole time. The mesh handled the relocation transparently.
+This requires WorkerPool, which is a P0 gap in the current build. For now, modules on a dead node remain stopped until the node recovers.
 
 ### Cluster Events
 
@@ -302,3 +305,4 @@ Any module can subscribe to cluster membership changes via `DiscoveryService.Wat
 - **Want to understand modules?** → [Module System](Module-System)
 - **Want to build a module?** → [Writing Modules](Writing-Modules)
 - **Want to see every interface?** → [Contracts Reference](Contracts)
+- **Want to understand the internals?** → [Architecture](Architecture)

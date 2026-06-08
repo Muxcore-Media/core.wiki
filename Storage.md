@@ -60,6 +60,8 @@ The `StorageOrchestrator` sits between modules and storage providers. It:
 - Negotiates capabilities at runtime
 - Provides read-through caching when available
 - Supports byte-range streaming
+- Streams directly to providers when size is known (no intermediate buffer)
+- Bounds concurrent audit goroutines to 100 to prevent burst overload
 
 ```go
 type StorageOrchestrator interface {
@@ -72,6 +74,8 @@ type StorageOrchestrator interface {
     // ...
 }
 ```
+
+List operations accept an empty prefix to list all objects. `CapabilityCheck` accepts an empty key to check capabilities of the default provider.
 
 ### Layer 3: Media Library
 

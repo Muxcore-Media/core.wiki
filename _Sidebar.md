@@ -1,16 +1,19 @@
-# MuxCore Wiki
+# Wiki Navigation
 
 - [Home](Home)
 - [Core Concepts](Core-Concepts)
 - [Getting Started](Getting-Started)
+- [Configuration Reference](Configuration-Reference)
+- [Architecture](Architecture)
 - [Module System](Module-System)
-- [Contracts Reference](Contracts)
 - [Writing Modules](Writing-Modules)
+- [Contracts Reference](Contracts)
 - [Event System](Event-System)
 - [Storage](Storage)
 - [Workflow Engine](Workflow-Engine)
-- [Security](Security)
 - [Deployment](Deployment)
-- [Spool and Marketplace](Spool-and-Marketplace)
+- [Security](Security)
+- [Spool & Marketplace](Spool-and-Marketplace)
 - [Spool Security](Spool-Security)
 - [Roadmap](Roadmap)
+- [Contributing](Contributing)

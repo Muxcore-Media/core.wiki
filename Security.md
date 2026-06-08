@@ -88,7 +88,7 @@ result, err := meshv1.NewModuleMeshClient(conn).Call(ctx, &meshv1.CallRequest{Ta
 // → Denied. Downloaders can't access user management.
 ```
 
-When no call policy module is registered, all inter-module calls are allowed (open mode, suitable for single-node setups).
+When no call policy module is registered, inter-module calls are **denied by default** (secure-by-default). Deployments that want open mode must register an explicit permissive call policy provider.
 
 ---
 
@@ -146,6 +146,33 @@ TLS is configured with certificate and key files. Without TLS, the server runs i
 ```
 
 Environment variables: `MUXCORE_TLS_CERT`, `MUXCORE_TLS_KEY`
+
+### Trusted Proxies
+
+The `X-Forwarded-For` and `X-Real-IP` headers are only trusted from configured proxy CIDR ranges. By default only loopback (127.0.0.0/8, ::1/128) is trusted. This prevents clients from spoofing their IP for rate-limit bypass:
+
+```
+Client → Internet → Reverse Proxy (10.0.0.1) → MuxCore
+                                                ↑ trusts XFF only from 10.0.0.0/8
+```
+
+Client cannot set X-Forwarded-For when connecting directly — it's ignored unless RemoteAddr is in a trusted range. Call `srv.SetTrustedProxies([]string{"10.0.0.0/8", "172.16.0.0/12"})` to trust additional proxies.
+
+### WAL and Audit Integrity
+
+The WAL and audit log now fsync every write to ensure durability on crash. The WAL also syncs on segment rotation. This prevents data loss in the event of a kernel panic or power loss.
+
+### Health Endpoint Hardening
+
+The `/health` endpoint no longer leaks module error messages verbatim. All errors are reported as the fixed string `"error"` to prevent information disclosure (file paths, internal hostnames, DB credentials in error messages).
+
+### Audit Log fsync
+
+Every audit entry is fsynced to disk immediately after writing. Combined with the SHA-256 hash chain and optional HMAC-SHA256 signing, this provides crash-safe, tamper-evident audit logging.
+
+### gRPC SetHeader Error Handling
+
+All gRPC metadata propagation errors (term headers on Join, Heartbeat, Members, Watch responses) are now logged at warn level. Previously they were silently discarded, which could cause stale cluster state in clients.
 
 ### gRPC Mesh (Inter-Machine)
 

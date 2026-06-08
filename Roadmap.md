@@ -11,43 +11,74 @@
 **Status:** Deployed and operational.
 
 ### Core Platform
-- [x] Module system — lifecycle, registry, auto-registration
-- [x] Event bus — in-memory pub/sub (NATS available as module)
-- [x] REST API gateway with health endpoint
-- [x] Admin UI shell (HTMX + Go templates + Tailwind)
-- [x] gRPC mesh — inter-module communication with TLS
-- [x] Storage orchestrator — capability-based provider routing
-- [x] Auto-join cluster membership with join token auth
+- [x] Module system — lifecycle, registry, gRPC registration
+- [x] Event bus — in-memory pub/sub with backpressure, per-subscriber channels, WAL
+- [x] HTTP API server with health endpoint, HSTS, trace middleware
+- [x] gRPC mesh — inter-module communication with TLS, keepalive enforcement
+- [x] Storage orchestrator — capability-based provider routing with cache layer
+- [x] Auto-join cluster membership with heartbeat module list propagation
+- [x] Cluster leader election — term-based, deterministic rank, automatic re-election
+- [x] Spool system — tag fetching with SSRF protection, checksum verification
+- [x] Sidecar module manager — spawn, verify checksums, graceful shutdown
+- [x] Admin/debug endpoints — `/admin/*` for runtime introspection
+- [x] Core self-health probes — pluggable probes with cached aggregation
+- [x] Startup invariant checks — writable dirs, cosign.pub, Go version
+- [x] Core version compatibility — `MinCoreVersion` enforcement at module registration
+- [x] Config hot-reload — SIGHUP applies safe changes live
+- [x] Graceful shutdown — drain HTTP → gRPC → modules → conn pool
+- [x] gRPC connection pool — heartbeat and mesh call reuse, 5-min idle eviction
 
-### Infrastructure Contracts
-- [x] AuthProvider + Authorizer — pluggable authentication and RBAC
-- [x] SecretsProvider — API keys and passwords
-- [x] DatabaseProvider — persistent storage (SQLite, Postgres)
-- [x] CacheProvider + CacheLayer — ephemeral state, locks, pub/sub
-- [x] RateLimiterProvider — API request throttling
-- [x] HealthMonitor — periodic module health checks
-- [x] AuditLogger — security-relevant action recording
-- [x] WorkerPool — distributed task scheduling
-- [x] Cluster — node membership, leader election
-- [x] Scheduler — cron-style task scheduling
-- [x] BackupProvider — backup and restore
-- [x] SettingsProvider — module configuration UI
-- [x] MetricsProvider — counters, gauges, histograms
-- [x] TracingProvider — distributed request tracing
-- [x] CircuitBreaker — fail-fast inter-module protection
-- [x] ConfigWatcher — runtime service change notifications
-- [x] DeadLetterProvider — failed event storage and replay
-- [x] CallPolicyProvider — inter-module access control
-- [x] IdentityProvider — caller identity extraction
-- [x] StructuredLogger — structured leveled logging
-- [x] RetryProvider — retry with backoff and jitter
-- [x] IdempotencyProvider — duplicate request prevention
-- [x] FeatureFlagProvider — gradual rollouts and kill switches
-- [x] SerializationProvider — content-type negotiation
-- [x] EncryptionProvider — envelope encryption with key rotation
-- [x] DistributedLockProvider — cross-machine coordination
-- [x] DataRedactionProvider — PII stripping before logging
-- [x] EventStore — durable append-only event log
+### Built-in Implementations (shipped in core)
+
+These services have working implementations in `internal/`:
+
+| Service | Implementation | File |
+|---------|---------------|------|
+| **AuditLogger** | JSONL file logger with SHA-256 hash chain + optional HMAC | `internal/audit/audit.go` |
+| **EventBus** | In-memory pub/sub with backpressure, WAL, SubscribeFrom | `internal/events/` |
+| **Registry** | Full registry with StartupOrder/DependencyGraph | `internal/registry/registry.go` |
+| **Storage Orchestrator** | Capability-negotiating multi-provider routing | `internal/storage/orchestrator.go` |
+| **gRPC Mesh** | Server + client + discovery + heartbeat + auth interceptor + conn pool | `internal/grpcmesh/` |
+| **Config** | JSON + env var overlay with TLS validation + SIGHUP hot-reload | `internal/config/` |
+| **Core Health** | Pluggable probe registry with 5s cache | `internal/health/core.go` |
+| **Startup Checks** | Invariant validation before subsystem init | `internal/startup/checks.go` |
+| **Version Compat** | SemVer check at module registration | `internal/version/version.go` |
+
+### Infrastructure Contracts (interfaces defined, need module implementations)
+
+These contracts are defined in `pkg/contracts/` and are ready for modules to implement:
+
+- [ ] CallPolicyProvider — needs call policy module; core denies all inter-module mesh/storage calls until one is registered
+- [ ] PublishPolicyProvider — needs publish policy module; core denies all event publication until one is registered
+- [ ] SpoolResolver — needs spool module for custom spool formats; core falls back to built-in HTTPS JSON fetcher
+- [ ] AuthProvider + Authorizer — needs auth module (auth-local, auth-oidc)
+- [ ] SecretsProvider — needs secrets module (vault, env, encrypted file)
+- [ ] DatabaseProvider — needs database module (postgres, sqlite)
+- [ ] CacheProvider + CacheLayer — needs cache module (redis, valkey)
+- [ ] RateLimiterProvider — needs rate limit module
+- [ ] HealthMonitor — needs health monitor module
+- [ ] WorkerPool — **P0 gap** — needs worker pool module
+- [ ] Cluster — needs cluster module for multi-node coordination
+- [ ] Scheduler — **P0 gap** — needs scheduler module for cron tasks
+- [ ] BackupProvider — needs backup module
+- [ ] SettingsProvider — needs settings module
+- [ ] MetricsProvider — needs metrics module (prometheus)
+- [ ] TracingProvider — needs tracing module (OpenTelemetry)
+- [ ] CircuitBreaker — needs circuit breaker module
+- [ ] ConfigWatcher — needs config watcher module
+- [ ] DeadLetterProvider — needs dead letter module
+- [ ] IdentityProvider — needs identity module
+- [ ] StructuredLogger — needs logging module
+- [ ] RetryProvider — needs retry module
+- [ ] IdempotencyProvider — needs idempotency module
+- [ ] FeatureFlagProvider — needs feature flags module
+- [ ] SerializationProvider — needs serialization module
+- [ ] EncryptionProvider — needs encryption module
+- [ ] DistributedLockProvider — needs distributed lock module
+- [ ] DataRedactionProvider — needs data redaction module
+- [ ] EventStore — needs event store module
+- [ ] WorkflowEngine — needs workflow engine module
+- [ ] InputValidator — needs input validation module
 
 ### SDK
 - [x] Go mock package — in-memory bus, mock registry for testing
@@ -79,18 +110,20 @@
 
 **Status:** Infrastructure complete. Modules in development.
 
-### Modules (Shipped)
-- [x] Distributed worker pool (`worker-pool`)
-- [x] Storage tiering engine (`storage-tiering`)
-- [x] Audit logger module (`audit-logger`)
-- [x] Prometheus metrics module (`prometheus-metrics`)
-- [x] PostgreSQL database provider (`database-postgres`)
-- [x] Redis cache provider (`cache-redis`)
+### Contract Extensions (implemented in core)
+- [x] Registry.StartupOrder/DependencyGraph — dependency-respecting module ordering
+- [x] WorkerTask.IdempotencyKey — exactly-once task processing
+- [x] WorkerPool.Reassign — task migration on node failure
+- [x] EventBus.SubscribeModule/UnsubscribeAll — per-module lifecycle management
+- [x] EventBus.SubscribeFrom — catch-up replay from WAL sequence number
+- [x] ModuleInfo.MinCoreVersion — semver compatibility declaration
 
-- [x] WorkflowEngine — multi-step tapestry orchestration (contract defined, May 2026)
-- [x] Gap remediation — Registry.StartupOrder/DependencyGraph, WorkerPool.Reassign/IdempotencyKey, EventBus.SubscribeModule/UnsubscribeAll
+### Modules (Shipped)
+- [x] downloader-qbittorrent — reference sidecar module (3 commits, 72 tests)
 
 ### Modules (In Development)
+- [ ] **admin-ui** — web dashboard module: module list, cluster map, event stream, settings UI, audit log browser. Discovers `SettingsProvider`, `AuditLogger`, `Authorizer` modules. CSRF protection built into the module, not core.
+- [ ] **muxcorectl** — CLI tool that talks to core's gRPC services directly (no HTTP/UI required)
 - [ ] Native torrent engine (built-in, no qBittorrent dependency)
 - [ ] SABnzbd downloader
 - [ ] Debrid downloader (Real-Debrid, AllDebrid)

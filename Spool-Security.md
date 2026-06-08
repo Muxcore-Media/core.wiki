@@ -54,10 +54,18 @@ muxcored --tag my-setup --spool https://github.com/some-user/custom-spool
 
 When you use the `--tag` flag, MuxCore prints a security disclaimer to stderr before loading any modules. If you use a non-default spool (`--spool`), the disclaimer is displayed regardless.
 
+Core's built-in protections:
+
+- **SSRF protection** — the spool fetcher validates URL schemes (https only), blocks private/reserved IPs, enforces a 10-second timeout, and limits response body size to 1 MB.
+- **Checksum verification** — SHA-256 checksums specified in the spool tag are verified after module build. Required modules with mismatched checksums block startup. Optional modules are skipped with a warning.
+- **Strict call policy** — modules can only call other modules whose declared capabilities match the call target (enforced by the built-in `CallPolicyProvider`).
+- **Strict publish policy** — modules can only publish events whose type matches their declared capabilities (enforced by the built-in `PublishPolicyProvider`).
+
 Core does not currently:
-- Verify module binary signatures or checksums
-- Sandbox module processes (they run with full user privileges)
-- Validate that a spools modules havent changed since you last checked
+
+- **Cryptographically sign** module binaries (e.g., Sigstore/cosign)
+- **Sandbox** module processes (they run with full user privileges)
+- **Validate** that spool module lists haven't changed since you last checked
 
 These are on the roadmap. For now, the security boundary is **your diligence**.
 
@@ -86,6 +94,6 @@ A spool can be any git repo with a `tags/` directory. GitHub repos work out of t
 |--------|------|-----------|
 | Malicious module in third-party spool | High | Audit spools before use |
 | Spool tag changed after review | Medium | Pin to a specific commit |
-| Module repo compromised | High | Module binary signing (planned) |
+| Module repo compromised | High | Checksum verification catches mismatches; binary signing planned |
 | Module escapes to host | High | Sandboxing (planned) |
 | Official spool compromised | Low | GitHub org security, 2FA required |

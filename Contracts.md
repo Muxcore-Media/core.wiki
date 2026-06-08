@@ -196,7 +196,7 @@ type HealthMonitor interface {
 
 ### CallPolicyProvider — Inter-Module Access Control
 
-**What it does:** Determines whether module A is allowed to call module B. The mesh client enforces this before dispatching calls. If no provider is registered, all calls are allowed (open mode).
+**What it does:** Determines whether module A is allowed to call module B. The mesh client enforces this before dispatching calls. If no provider is registered, all calls are **denied by default** (deny-by-default). Deployments that want open mode must register an explicit permissive call policy provider.
 
 ```go
 type CallPolicyProvider interface {

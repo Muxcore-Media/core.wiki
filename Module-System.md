@@ -76,6 +76,42 @@ All modules use this same registration pattern. Core spawns module binaries when
 
 ---
 
+## Module Dependencies (DependsOn)
+
+Modules can declare dependencies on other modules via the `DependsOn` field in `ModuleInfo`:
+
+```go
+func (m *Module) Info() contracts.ModuleInfo {
+    return contracts.ModuleInfo{
+        ID:        "transcoder-ffmpeg",
+        Name:      "FFmpeg Transcoder",
+        DependsOn: []string{"storage-local", "cache-redis"},
+    }
+}
+```
+
+### Dependency Ordering
+
+Core uses `Registry.StartupOrder()` to compute a dependency-respecting module initialization order. Modules listed in `DependsOn` are guaranteed to be initialized before the module that depends on them.
+
+```go
+order, err := reg.StartupOrder()
+// Returns ["storage-local", "cache-redis", "transcoder-ffmpeg", ...]
+```
+
+Cyclic dependencies are detected and return an error.
+
+### Reverse Dependency Lookup
+
+`Registry.DependencyGraph(id)` returns all modules that depend on a given module — useful for impact analysis before stopping or removing a module:
+
+```go
+dependents, err := reg.DependencyGraph("storage-local")
+// Returns ["transcoder-ffmpeg", "media-movies", ...]
+```
+
+---
+
 ## The Sidecar Bridge — Five gRPC Services
 
 Module binaries communicate with core entirely through gRPC. All five services are served on the same gRPC port (default `:9090`):
@@ -195,6 +231,9 @@ Infrastructure services are discovered at runtime via `DiscoveryService.FindByCa
 | Distributed Lock | `"distributed.lock"` | `DistributedLockProvider` | Coordination across machines |
 | Data Redaction | `"data.redaction"` | `DataRedactionProvider` | Strip PII before logging |
 | Event Store | `"event.store"` | `EventStore` | Durable append-only event log |
+| Input Validation | `"input.validate"` | `InputValidator` | Schema-based input validation |
+| Workflow Engine | `"workflow.engine"` | `WorkflowEngine` | Multi-step tapestry orchestration |
+| Publish Policy | `"publish.policy"` | `PublishPolicyProvider` | Event publication access control |
 
 If no module provides a capability, callers handle it gracefully — using a default, falling back to a simpler mode, or logging a warning. Every service is optional.
 
@@ -273,6 +312,9 @@ These modules provide platform-level services that other modules depend on.
 | **Distributed Lock** | `"distributed.lock"` | `DistributedLockProvider` |
 | **Data Redaction** | `"data.redaction"` | `DataRedactionProvider` |
 | **Event Store** | `"event.store"` | `EventStore` |
+| **Input Validation** | `"input.validate"` | `InputValidator` |
+| **Workflow Engine** | `"workflow.engine"` | `WorkflowEngine` |
+| **Publish Policy** | `"publish.policy"` | `PublishPolicyProvider` |
 
 ### UI & API
 
@@ -288,3 +330,4 @@ These modules provide platform-level services that other modules depend on.
 - [Contracts Reference](Contracts) — every interface in detail
 - [Writing Modules](Writing-Modules) — build your own sidecar module
 - [Event System](Event-System) — how modules communicate
+- [Architecture](Architecture) — bootstrap, gRPC services, cluster

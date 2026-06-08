@@ -2,6 +2,8 @@
 
 **Workflows (tapestries) are MuxCore's killer feature.** They're multi-step automation pipelines that coordinate many modules to accomplish a goal — like acquiring a movie from request to notification — without hardcoding any step.
 
+> **⚠️ Contract-defined, not yet implemented.** The WorkflowEngine interface is defined in `pkg/contracts/workflow.go`, but no runtime implementation ships with core. The Scheduler contract handles cron-style tasks today. Workflow orchestration requires a module that implements the WorkflowEngine contract.
+
 ---
 
 ## What Is a Tapestry?
@@ -41,46 +43,55 @@ steps:
     handler: indexer-prowlarr
     retry: 2
     timeout: 60
+    depends_on: [metadata-lookup]
 
   - name: download
     handler: downloader-qbittorrent
     retry: 1
     timeout: 0       # no timeout — downloads can take hours
+    depends_on: [indexer-search]
 
   - name: verify
     handler: verifier-builtin
     retry: 3
     timeout: 300
+    depends_on: [download]
 
   - name: extract
     handler: extractor-unpackerr
     retry: 2
     timeout: 600
+    depends_on: [verify]
 
   - name: analyze
     handler: analyzer-builtin
     retry: 1
     timeout: 120
+    depends_on: [extract]
 
   - name: transcode
     handler: transcoder-ffmpeg
     retry: 1
     timeout: 3600
+    depends_on: [analyze]
 
   - name: subtitles
     handler: content-subtitle
     retry: 2
     timeout: 120
+    depends_on: [transcode]
 
   - name: library-import
     handler: media-movies
     retry: 1
     timeout: 60
+    depends_on: [subtitles]
 
   - name: notify
     handler: notifier-discord
     retry: 2
     timeout: 10
+    depends_on: [library-import]
 ```
 
 ---
@@ -90,10 +101,19 @@ steps:
 ### Starting a Tapestry
 
 ```go
-engine, _ := discoveryv1.NewDiscoveryServiceClient(conn).FindByCapability(ctx, &discoveryv1.FindByCapabilityRequest{Capability: "workflow")
-result, err := engine.Run(ctx, "movie-request", map[string]any{
-    "title": "The Terminator",
-    "quality": "2160p",
+// Discover the workflow engine via gRPC
+disc := discoveryv1.NewDiscoveryServiceClient(conn)
+resp, _ := disc.FindByCapability(ctx, &discoveryv1.FindByCapabilityRequest{
+    Capability: "workflow.engine",
+})
+// Use the discovered engine module
+engine := workflowv1.NewWorkflowEngineClient(conn)
+runID, err := engine.Run(ctx, &workflowv1.RunRequest{
+    DefinitionName: "movie-request",
+    Params: map[string]string{
+        "title":   "The Terminator",
+        "quality": "2160p",
+    },
 })
 ```
 
@@ -139,6 +159,17 @@ Tapestry fails → notification sent → manual review
 
 ## Key Features
 
+### DAG Support
+
+Steps declare dependencies with `depends_on`. Steps with no dependencies (or whose dependencies are all satisfied) run in parallel:
+
+```
+metadata-lookup ─┬─→ indexer-search-1 (torrent)
+                 └─→ indexer-search-2 (usenet)
+                          │
+                    first one wins → download
+```
+
 ### Retries with Exponential Backoff
 
 When a step fails, the engine retries with increasing delays:
@@ -150,11 +181,11 @@ Attempt 3: 25 second delay
 Attempt 4: 125 second delay
 ```
 
-Each step configures its own retry count.
+Each step configures its own retry count. Backoff is configurable via `RetryPolicy` (initial delay, max delay, factor, jitter).
 
 ### Idempotency
 
-Running the same request twice doesn't cause double downloads or double imports. The engine generates an idempotency key from the request parameters:
+Running the same request twice doesn't cause double downloads or double imports. The engine integrates with `IdempotencyProvider`:
 
 ```go
 idempotencyKey := hash(mediaType + title + quality + season + episode)
@@ -166,11 +197,23 @@ If that key was already processed, the engine returns the cached result instead 
 
 Each step has its own timeout. Downloads can be unlimited (timeout: 0). Metadata lookups might have 30 seconds. Transcodes might have an hour.
 
+### Step-to-Step Data Passing
+
+Each step produces output (`StepResult.Output`), and subsequent steps can reference it via `TapestryStep.InputMapping`:
+
+```yaml
+- name: transcode
+  handler: transcoder-ffmpeg
+  input_mapping:
+    source_file: "$steps.download.output.filepath"
+    target_quality: "$params.quality"
+```
+
 ---
 
-## Built-In Tapestries
+## Planned Built-In Tapestries
 
-MuxCore ships with default workflow definitions. Users can modify these or create their own:
+MuxCore will ship with default workflow definitions. Users can modify these or create their own:
 
 | Tapestry | Purpose |
 |----------|---------|
@@ -183,7 +226,7 @@ MuxCore ships with default workflow definitions. Users can modify these or creat
 | `media-backup` | Backup to cold storage |
 | `library-scan` | Scan and import existing media files |
 
-> **Note:** Built-in tapestries are templates. In practice, you'll customize them for your setup — different downloaders, different notification services, optional steps.
+> **Note:** These tapestries are designed templates — they do not ship with the current build. They will be included when the WorkflowEngine implementation module is available. In practice, you'll customize them for your setup — different downloaders, different notification services, optional steps.
 
 ---
 
@@ -197,17 +240,6 @@ If step 7 fails after step 3 succeeded, the engine runs compensation handlers:
 Step 3: download → started        [compensation: cancel download]
 Step 7: import → started          [compensation: remove partial import]
 Step 8: notify → not reached
-```
-
-### Parallel Steps
-
-Steps that don't depend on each other run simultaneously:
-
-```
-metadata-lookup ─┬─→ indexer-search-1 (torrent)
-                 └─→ indexer-search-2 (usenet)
-                          │
-                    first one wins
 ```
 
 ### Conditional Steps
@@ -256,13 +288,29 @@ User adds an anime series
 ## Workflow Engine Interface
 
 ```go
+// Defined in pkg/contracts/workflow.go
 type WorkflowEngine interface {
-    Define(ctx context.Context, def WorkflowDefinition) error
-    Run(ctx context.Context, workflowID string, params map[string]any) (string, error)
-    Status(ctx context.Context, runID string) (WorkflowRun, error)
+    RegisterDefinition(ctx context.Context, def TapestryDefinition) error
+    RemoveDefinition(ctx context.Context, name string) error
+    GetDefinition(ctx context.Context, name string) (*TapestryDefinition, error)
+    ListDefinitions(ctx context.Context) ([]TapestryDefinition, error)
+    Run(ctx context.Context, name string, params map[string]any) (string, error)
+    Status(ctx context.Context, runID string) (*TapestryRun, error)
     Cancel(ctx context.Context, runID string) error
+    Pause(ctx context.Context, runID string) error
+    Resume(ctx context.Context, runID string) error
+    ListRuns(ctx context.Context, filter TapestryRunFilter) ([]TapestryRun, error)
 }
 ```
+
+Key types:
+- **TapestryDefinition** — the workflow template (name, steps, metadata)
+- **TapestryStep** — a single step with handler, retry, timeout, depends_on, input_mapping
+- **TapestryRun** — a running instance with status, step results, start/end times
+- **StepResult** — output of a completed step, passed to dependent steps
+- **TapestryRunFilter** — filter by status, definition name, time range
+
+Discovered via `FindByCapability("workflow.engine")`. If no engine module is registered, the Scheduler contract handles cron-style tasks independently.
 
 ---
 

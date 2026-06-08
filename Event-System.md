@@ -1,320 +1,180 @@
 # Event System
 
-**Events are how modules communicate in MuxCore.** They're the signals that travel through the fabric — when something happens, an event goes out, and any module that cares can react.
+**Events (signals) are how modules communicate without knowing about each other.** This page explains the event bus, event types, how to publish and subscribe, and module lifecycle event management.
 
 ---
 
-## What Are Events?
+## How Events Work
 
-Think of events like notifications on your phone. When a download finishes, the downloader doesn't need to know about media managers, transcoders, or notification senders. It just publishes a "download complete" event. Any module that subscribed to that event reacts accordingly.
+Modules publish events on the event bus. Other modules subscribe to event types they care about. The publisher never knows who's listening:
 
-In the *arr world, integrations are hardcoded: Sonarr knows it needs to tell qBittorrent to download, then tell Plex to refresh. In MuxCore, the downloader just announces "I'm done." Everything else figures itself out.
+```
+Downloader publishes: "download.completed"
+    ↓
+Media Manager receives it → imports the file
+Transcoder receives it → starts optimizing
+Notification module receives it → sends a Discord message
+```
 
 ---
 
-## How It Works
+## Event Types
 
-```
-Module A publishes "download.completed"
-         │
-         ▼
-    ┌──────────┐
-    │ Event Bus │
-    └──────────┘
-         │
-    ┌────┴────┬──────────┐
-    ▼         ▼          ▼
-Module B   Module C   Module D
-(import)  (transcode)(notify)
-```
+Event types use dotted naming: `domain.action`. Core defines infrastructure events. Domain contracts define domain events.
 
-The publisher doesn't know who's listening. Subscribers don't know who published. The event bus connects them.
+### Core Events
 
----
+| Event Type | Payload | When |
+|-----------|---------|------|
+| `module.registered` | `ModuleRegisteredPayload` | Module registers successfully |
+| `module.unregistered` | `ModuleUnregisteredPayload` | Module unregisters |
+| `module.degraded` | `ModuleDegradedPayload` | Module health check fails |
+| `node.joined` | `NodeInfo` | New core joins the cluster |
+| `node.left` | `NodeID` | Core leaves cluster (evicted or graceful) |
+| `node.degraded` | `NodeDegradedPayload` | Node reports reduced capability |
+| `leader.changed` | `LeaderID` | Cluster leader changes |
 
-## Event Structure
+### Domain Events
 
-Every event has the same shape:
-
-```go
-type Event struct {
-    ID        string            // unique ID for this event
-    Type      string            // what kind of event (e.g. "download.completed")
-    Source    string            // which module sent it
-    Payload   []byte            // the data (JSON or protobuf)
-    Metadata  map[string]string // extra context
-    Timestamp time.Time         // when it happened
-    TraceID   string            // for tracing across services
-}
-```
+Defined in their respective `contracts-*` repos:
+- `download.started`, `download.progress`, `download.completed`, `download.failed` — contracts-downloader
+- `transcode.started`, `transcode.completed` — contracts-transcoder
+- `media.imported`, `media.deleted` — contracts-media
+- `workflow.step.started`, `workflow.step.completed`, `workflow.step.failed` — contracts-workflow
 
 ---
 
 ## Publishing Events
 
-### Simple Publish
-
 ```go
-payload, _ := json.Marshal(map[string]string{
-    "download_id": "abc123",
-    "title":       "Movie Title",
-})
-
-eventsv1.NewEventServiceClient(conn).Publish(ctx, &eventsv1.PublishRequest{
-    Event: contracts.Event{
-    Type:    "download.completed",
-    Source:  "downloader-qbittorrent",
-    Payload: payload,
-})
-```
-
-### Publishing with Domain Events
-
-Domain event types and payloads are defined in contract repos:
-
-```go
-import dl "github.com/Muxcore-Media/contracts-downloader"
+import "github.com/Muxcore-Media/contracts-downloader"
 
 payload, _ := json.Marshal(dl.DownloadCompletedPayload{
     DownloadID: id,
-    Title:      title,
-    FileSize:   size,
+    Title:      "The Terminator",
+    FileSize:   72 * 1024 * 1024 * 1024,
 })
 
-eventsv1.NewEventServiceClient(conn).Publish(ctx, &eventsv1.PublishRequest{
-    Event: contracts.Event{
-    Type:    dl.EventDownloadCompleted,  // "download.completed"
+bus.Publish(ctx, contracts.Event{
+    Type:    dl.EventDownloadCompleted,
     Source:  "downloader-qbittorrent",
     Payload: payload,
 })
 ```
+
+Sidecar modules publish via gRPC:
+
+```go
+events := eventsv1.NewEventServiceClient(conn)
+events.Publish(ctx, &eventsv1.PublishRequest{
+    Event: &eventsv1.Event{
+        Type:    "download.completed",
+        Source:  moduleID,
+        Payload: jsonPayload,
+    },
+})
+```
+
+### Publish Policy
+
+Event publication is subject to capability-based enforcement. The built-in `PublishPolicyProvider` checks that the publishing module's declared capabilities include the event type being published. Set `MUXCORE_STRICT_PUBLISH_POLICY=true` to hard-deny capability mismatches.
 
 ---
 
 ## Subscribing to Events
 
 ```go
-import dl "github.com/Muxcore-Media/contracts-downloader"
-
-eventsv1.NewEventServiceClient(conn).Subscribe(ctx, &eventsv1.SubscribeRequest{EventType:  dl.EventDownloadCompleted,
-    func(ctx context.Context, event contracts.Event) error {
-        var payload dl.DownloadCompletedPayload
-        if err := json.Unmarshal(event.Payload, &payload); err != nil {
-            return err
-        }
-        // React to the download finishing
-        // Import into library, start transcode, send notification...
-        return nil
-    })
+bus.Subscribe(ctx, dl.EventDownloadCompleted, func(ctx context.Context, event contracts.Event) error {
+    var payload dl.DownloadCompletedPayload
+    json.Unmarshal(event.Payload, &payload)
+    // Process the download...
+    return nil
+})
 ```
 
-Subscribe to `"*"` to receive every event.
+Use `"*"` to subscribe to all events (useful for audit loggers and monitoring modules).
 
----
+Sidecar modules subscribe via gRPC streaming:
 
-## System Events (Built Into Core)
-
-Core defines a small set of infrastructure events. Everything else is defined in domain contract repos.
-
-| Event | When It Fires | Payload |
-|-------|--------------|---------|
-| `module.registered` | Module joins the fabric | `{module_id, version}` |
-| `module.unregistered` | Module is removed | `{module_id}` |
-| `module.degraded` | Module running with reduced capabilities | `{module_id, error}` |
-| `cluster.node.joined` | Machine joins the cluster | `{node_id, grpc_addr, http_addr}` |
-| `cluster.node.left` | Machine leaves the cluster | `{node_id}` |
-| `cluster.node.degraded` | Machine running degraded | `{node_id}` |
-| `cluster.leader.changed` | New cluster leader elected | `{node_id}` |
-| `storage.tier.transition` | Object moved between storage tiers | (varies) |
-
----
-
-## Domain Events
-
-Domain events are defined in their respective contract repos. Here are the common ones:
-
-| Contract Repo | Example Events |
-|---------------|----------------|
-| `contracts-downloader` | `download.started`, `download.completed`, `download.failed` |
-| `contracts-media` | `library.item.added`, `library.item.removed` |
-| `contracts-playback` | `playback.started`, `playback.stopped` |
-| `contracts-transcoder` | `transcode.started`, `transcode.completed`, `transcode.failed` |
-| `contracts-metadata` | `metadata.fetched` |
-| `contracts-artwork` | `artwork.fetched` |
-| `contracts-content` | `content.missing`, `content.fetched` |
-| `contracts-discovery` | `discovery.updated` |
-| `contracts-quality` | `quality.decision`, `format.matched` |
-| `contracts-mediainfo` | `media.analyzed` |
-
----
-
-## Real Example: Movie Request Flow
-
-Here's how a full movie request flows through events:
-
-```
-1. User clicks "Request Movie" in the UI
-   → publishes "media.requested"
-
-2. Workflow engine receives "media.requested"
-   → starts the "movie-request" tapestry
-   → Step 1: calls metadata provider directly (gRPC)
-   → Step 2: calls indexer directly (gRPC)
-
-3. Downloader receives task
-   → publishes "download.started"
-   → ... time passes ...
-   → publishes "download.completed"
-
-4. Media manager receives "download.completed"
-   → imports the file
-   → publishes "library.item.added"
-
-5. Transcoder receives "library.item.added"
-   → transcodes to additional qualities
-   → publishes "transcode.completed"
-
-6. Notification module receives "library.item.added"
-   → sends Discord/Telegram/email notification
-```
-
----
-
-## Event Bus Implementation
-
-By default, MuxCore uses an **in-memory event bus** — fast, zero-config, sufficient for single-node setups. For multi-node deployments, a NATS module (`eventbus-nats`) is available that distributes events across machines.
-
-The in-memory bus:
-- Dispatches events to matching subscribers concurrently
-- Bounds goroutine concurrency to CPU count × 2
-- Auto-generates event IDs and timestamps
-- Propagates trace IDs from context
-
----
-
-## gRPC Event Service (Multi-Node)
-
-When running across multiple machines, events are relayed through gRPC. Each node runs an EventService with three RPCs:
-
-### Publish — Send an event to a remote node
-
-```
-Node A: EventService.Publish(event) → Node B: delivers to local subscribers
-```
-
-### Subscribe — Stream events from a remote node
-
-```
-Node A: EventService.Subscribe(["download.*"]) → Node B: streams matching events
-```
-
-### Request — Send a request and wait for reply
-
-```
-Node A: EventService.Request(event, timeout) → Node B: processes and returns single event
-```
-
-This is how events travel between machines when you're not using NATS.
-
----
-
-## gRPC Module Mesh
-
-For direct module-to-module communication, MuxCore provides a gRPC mesh service:
-
-### Call — Invoke a method on another module
-
-```protobuf
-service ModuleMesh {
-  rpc Call(CallRequest) returns (CallResponse);
-  rpc StreamCall(stream CallRequest) returns (stream CallResponse);
+```go
+events := eventsv1.NewEventServiceClient(conn)
+stream, _ := events.Subscribe(ctx, &eventsv1.SubscribeRequest{
+    EventTypes: []string{"download.completed", "transcode.completed"},
+})
+for {
+    event, err := stream.Recv()
+    // Handle event...
 }
 ```
 
-All module-to-module calls route through the gRPC mesh. The mesh handles routing transparently.
+---
 
-### Call Policy
+## Per-Module Subscriptions (SubscribeModule / UnsubscribeAll)
 
-When a `CallPolicyProvider` is registered, the mesh client enforces access control before every call:
+Modules that subscribe to events during `Start()` and need clean teardown during `Stop()` should use `SubscribeModule` and `UnsubscribeAll`:
 
 ```go
-ctx = contracts.WithCallerID(ctx, "my-module")
-result, err := meshv1.NewModuleMeshClient(conn).Call(ctx, &meshv1.CallRequest{TargetModule:  "target-module", "Method", payload)
+// In Start():
+bus.SubscribeModule(ctx, m.id, "download.completed", m.handleDownloadCompleted)
+
+// In Stop():
+bus.UnsubscribeAll(ctx, m.id)  // removes all subscriptions tagged with this module ID
 ```
 
-The call policy provider checks: "is `my-module` allowed to call `Method` on `target-module`?" If no policy provider is registered, all calls are allowed.
+This is cleaner than tracking individual handler references. `UnsubscribeAll` removes every subscription tagged with the given module ID in a single call — no need to store and individually unsubscribe each handler.
+
+`UnsubscribeAll` with an empty module ID is a no-op. It only removes subscriptions that were registered with `SubscribeModule`.
+
+---
+
+## Request-Reply Pattern
+
+For synchronous request-reply, use `Request()`:
+
+```go
+reply, err := bus.Request(ctx, contracts.Event{
+    Type:    "metadata.lookup",
+    Source:  "media-movies",
+    Payload: payload,
+}, 5*time.Second)
+```
+
+The event bus creates a temporary subscription for `<type>.reply`, publishes the request event, and waits for a reply. The first reply wins. Timeout or context cancellation returns an error.
+
+---
+
+## Event Handler Guidelines
+
+- **Handlers run concurrently** — the event bus dispatches each handler in its own goroutine. Don't rely on handler ordering.
+- **30-second timeout** — each handler gets a 30-second context timeout. Long-running work should be enqueued, not done in the handler.
+- **Return errors for logging** — returned errors are logged but don't affect other subscribers.
+- **Don't block** — if your handler does heavy work, spawn a goroutine.
+- **Trace propagation** — trace IDs are propagated from publisher to subscriber context automatically.
+
+---
+
+## Audit Events
+
+When an audit logger is configured, the event bus records every `Publish`, `Subscribe`, and `Unsubscribe` call:
+
+| Action | Audited Fields |
+|--------|---------------|
+| `event.publish` | source, event type, subscriber count, trace ID |
+| `event.subscribe` | event type, handler pointer |
+| `event.unsubscribe` | event type, handler pointer |
+
+Read operations (`Get`, `List`, `Exists`) are intentionally not audited at the bus level — they're hot paths that would overwhelm the audit trail.
 
 ---
 
 ## Event Schema Versioning
 
-All event payloads carry a schema version (`EventSchemaVersion = "v1"`). This ensures that as event formats evolve, consumers can detect version mismatches and handle them appropriately.
-
----
-
-## Best Practices
-
-**Do this:** Publish an event when state changes.
-```go
-bus.Publish(ctx, Event{Type: "download.completed", Payload: payload})
-```
-
-**Not this:** Call another module directly for state changes.
-```go
-// BAD — tight coupling
-mediaManager.Import(download)
-```
-
-**Do this:** Subscribe with specific event types.
-```go
-bus.Subscribe(ctx, "download.completed", handler)
-```
-
-**Not this:** Subscribe to `"*"` and filter manually. (Use `"*"` only for debugging.)
-
----
-
-## Dead Letter Handling
-
-Critical event handlers can use a Dead Letter provider to prevent silent data loss:
-
-```go
-dl, _ := discoveryv1.NewDiscoveryServiceClient(conn).FindByCapability(ctx, &discoveryv1.FindByCapabilityRequest{Capability: "deadletter")
-eventsv1.NewEventServiceClient(conn).Subscribe(ctx, &eventsv1.SubscribeRequest{EventType:  "workflow.step.completed", func(ctx context.Context, event contracts.Event) error {
-    if err := processEvent(event); err != nil {
-        if len(dl) > 0 {
-            dl[0].Module.(contracts.DeadLetterProvider).Store(ctx, event, "my-handler", err)
-        }
-        return err
-    }
-    return nil
-})
-```
-
-Failed events can be inspected, replayed, or discarded later.
-
----
-
-## Event Store (Event Sourcing)
-
-For modules that need event sourcing — rebuilding state by replaying all past events — MuxCore provides an `EventStore` contract:
-
-```go
-store, _ := discoveryv1.NewDiscoveryServiceClient(conn).FindByCapability(ctx, &discoveryv1.FindByCapabilityRequest{Capability: "event.store")
-// Append events atomically
-seq, _ := store.Append(ctx, "user-abc123", events)
-// Rebuild state by replaying from the beginning
-events, _ := store.Read(ctx, "user-abc123", 1, 0)
-// Subscribe to live events from the last seen sequence
-ch, _ := store.Subscribe(ctx, "user-abc123", lastSeq+1)
-```
-
-The EventStore is distinct from the EventBus. The bus is for real-time pub/sub. The store is for state reconstruction via replay.
+The constant `EventSchemaVersion = "v1"` is defined in `pkg/contracts/eventschema.go` but is **reserved** — it is not currently consumed at runtime. It is defined for future typed-payload support. Current events use raw `[]byte` payloads that callers marshal/unmarshal themselves.
 
 ---
 
 ## Next Steps
 
-- [Storage](Storage) — how file storage works
-- [Contracts Reference](Contracts) — EventBus and EventStore interfaces in detail
-- [Writing Modules](Writing-Modules) — using events in your own modules
+- [Module System](Module-System) — how modules discover each other
+- [Contracts Reference](Contracts) — EventBus and EventHandler interfaces
+- [Writing Modules](Writing-Modules) — publish and subscribe from sidecar modules

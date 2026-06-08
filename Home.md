@@ -18,7 +18,7 @@ You already know the *arr stack: Sonarr for TV, Radarr for movies, Lidarr for mu
 | Hardcoded workflows (search → download → import) | Configurable workflows you define |
 | One machine, one ceiling | Add machines, split the load |
 | 1080p and 4K need two Sonarr instances | One library, any number of qualities |
-| If a node goes down, nothing takes over | Workers automatically redistribute tasks |
+| If a node goes down, nothing takes over | Task redistribution planned for pre-1.0 |
 | Storage must be local or NFS-mounted | Storage can be local, S3, cloud, or mixed |
 
 ## How It Works (In Plain English)
@@ -53,6 +53,7 @@ That starts the loom and loads the official default modules from the [MuxCore sp
 | [Events & Storage](Event-System) — how communication works | [Writing Modules](Writing-Modules) — build your own module | [Deployment](Deployment) — single node to cluster |
 | | [Contracts Reference](Contracts) — every interface in detail | [Security](Security) — auth, TLS, permissions |
 | | [Workflow Engine](Workflow-Engine) — multi-step pipelines | [Roadmap](Roadmap) — what's done and what's next |
+| | | [Architecture](Architecture) — bootstrap, gRPC services, cluster |
 
 ---
 
