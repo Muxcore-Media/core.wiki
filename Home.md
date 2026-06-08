@@ -1,60 +1,53 @@
-# Welcome to the MuxCore Wiki
+# Welcome to MuxCore
 
-**MuxCore is a distributed, media-agnostic, module-first media orchestration platform.**
+**MuxCore is a media automation platform that grows with you.** It starts as simple as a single app. When you're ready, scale to multiple machines, cloud storage, and custom workflows — without rebuilding or switching platforms.
 
-## Why MuxCore
+---
 
-The *arr stack was built for a smaller world. It's monolithic — one process, one node, one ceiling. Each media type needs its own program. Your 1080p and 4K libraries? Two separate Sonarr instances. Content pipelines are rigid, the interface bogs down under a large library, and when a node goes down nothing takes over.
+## If You Use Sonarr, Radarr, or Plex...
 
-MuxCore is the distributed rewrite. Every capability is a module behind a contract. Modules communicate over an event bus, not direct calls. Fire up more nodes. Name any media type. The platform adapts.
+You already know the *arr stack: Sonarr for TV, Radarr for movies, Lidarr for music, Bazarr for subtitles, Prowlarr for indexers, qBittorrent for downloads, Plex for playback. Each one is a separate program with its own settings, its own database, and its own way of doing things.
 
-## Core Philosophy: The Core Must Never Change
+**MuxCore replaces all of them with one system.** But it doesn't lock you into one way of working. Every feature — downloading, indexing, playback, transcoding, notifications — is a pluggable module. Want two downloaders? Add them. Want GPU transcoding on a separate machine? Add a worker there. The system adapts to your setup.
 
-> **If a new media paradigm requires a core change, the architecture is wrong.**
+## What Makes It Different
 
-Core defines **zero domain concepts**. It knows nothing about downloads, indexers, playback, transcoding, metadata, or media types. Those are defined in independent versioned contract repos (`contracts-*`) that core never imports. Modules import the contracts they need.
+| What you're used to | How MuxCore does it |
+|---|---|
+| One program per media type | One platform, any media type |
+| Hardcoded workflows (search → download → import) | Configurable workflows you define |
+| One machine, one ceiling | Add machines, split the load |
+| 1080p and 4K need two Sonarr instances | One library, any number of qualities |
+| If a node goes down, nothing takes over | Workers automatically redistribute tasks |
+| Storage must be local or NFS-mounted | Storage can be local, S3, cloud, or mixed |
 
-Five patterns ensure this:
+## How It Works (In Plain English)
 
-1. **`Extra map[string]any`** — The universal escape hatch. `DownloadTask.Extra` carries Apple Music track IDs, Spotify URIs, or S3 presigned URLs. `MediaFilter.Extra` carries artist/album/BPM filters. `TranscodeProfile.Extra` carries audio-only flags and sample rates. Core never interprets these fields.
+Think of MuxCore as a **loom** — the frame that holds everything together. Every feature you add is a **thread** woven into that frame:
 
-2. **Services via discovery** — `ModuleDeps` carries eight fabric services. Everything else (`SecretsProvider`, `DatabaseProvider`, `CacheLayer`, `MetricsProvider`) is discovered at runtime via `Registry.FindByCapability()`. New service types don't require `ModuleDeps` changes.
+- Want to download torrents? Add a downloader thread.
+- Want to play media through Jellyfin? Add a playback thread.
+- Want Discord notifications? Add a notification thread.
 
-3. **String kinds, not enums** — `Kinds: []string{"downloader"}`. Modules define their own kind strings. A module can declare `"vr180_processor"` — core has never heard of it but `FindByKind("vr180_processor")` returns it.
+Threads never talk to each other directly. They send **signals** through the loom — download finished, import complete, playback started. Other threads hear those signals and react. This means you can add, remove, or replace threads without breaking anything.
 
-4. **Contract repos** — Domain contracts live in 17 versioned repos under `github.com/Muxcore-Media/contracts-*`. When playback needs a `StreamSource` interface for Apple Music, `contracts-playback` gets a PR. Core never changes.
-
-5. **Contract declarations** — Modules declare `{Repo, Version, Interface}` in `Info().Contracts`. The marketplace checks compatibility. Consumers verify before type-asserting. Core stores and returns — nothing more.
-
-**See the [full philosophy](https://github.com/Muxcore-Media/core#philosophy-the-core-must-never-change) in the README with worked code examples.**
-
-## How It Works
-
-- **Every capability is a module behind a contract** — downloading, indexing, transcoding, playback, storage are all interfaces in contract repos
-- **Modules communicate via an event bus** — event types defined in contract repos, not in core
-- **Storage is fully abstracted** — modules never touch filesystem paths, everything goes through object IDs
-- **HA-aware and horizontally scalable** — add nodes, split the load, survive failures
-- **Multiple modules per capability** — two downloaders, three transcoding agents, five storage backends, all active simultaneously
+The loom itself never changes when you add a new kind of media. Movies, TV, music, books, audiobooks — they're all just threads woven into the same fabric.
 
 ## Quick Navigation
 
-| Page | Description |
-|------|-------------|
-| [Architecture](Architecture) | High-level architecture and design decisions |
-| [Module System](Module-System) | How modules work, lifecycle, discovery, contract declarations |
-| [Module Types](Module-Types) | All module kinds, contracts, infrastructure services |
-| [Storage Abstraction](Storage-Abstraction) | Virtual filesystem, capability negotiation, storage layers |
-| [Event System](Event-System) | Fabric events vs domain events, pub/sub patterns |
-| [Workflow Engine](Workflow-Engine) | Orchestration, retries, idempotency, pipelines |
-| [Security Model](Security-Model) | RBAC, API tokens, SSO/OIDC, sandboxing |
-| [Contracts](Contracts) | Fabric contracts (core) vs domain contracts (repos) |
-| [Marketplace](Marketplace) | Module marketplace, catalog format, compatibility checking |
-| [Deployment](Deployment) | Phase 1-3 deployment strategy, build presets |
-| [Roadmap](Roadmap) | MVP scope and long-term vision |
+| New to MuxCore? | Building something? | Running it? |
+|---|---|---|
+| [Core Concepts](Core-Concepts) — how it all fits together | [Module System](Module-System) — every type of module explained | [Getting Started](Getting-Started) — install and configure |
+| [Events & Storage](Event-System) — how communication works | [Writing Modules](Writing-Modules) — build your own module | [Deployment](Deployment) — single node to cluster |
+| | [Contracts Reference](Contracts) — every interface in detail | [Security](Security) — auth, TLS, permissions |
+| | [Workflow Engine](Workflow-Engine) — multi-step pipelines | [Roadmap](Roadmap) — what's done and what's next |
 
 ## Quick Start
 
-```bash
-go install github.com/Muxcore-Media/core/cmd/muxcored@latest
-muxcored
-```
+
+
+That starts the loom with no threads — just the platform. You add threads (modules) to do actual work. [See Getting Started](Getting-Started) for Docker, configuration, and your first module.
+
+---
+
+**MuxCore is the distributed fabric for media orchestration. The loom never changes. The threads are yours to define.**

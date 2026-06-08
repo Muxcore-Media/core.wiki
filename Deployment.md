@@ -1,55 +1,69 @@
-# Deployment Strategy
+# Deployment
 
-MuxCore is designed for a **phased deployment journey** — from simple single-node to globally distributed.
-
-## Phase 1: Single Node (MVP)
-
-**Goal:** Compete with existing \*arr simplicity.
-
-```
-docker-compose.yml
-├── muxcore          (core service, includes compiled-in modules)
-├── nats             (optional — only if using eventbus-nats module)
-└── modules/         (compiled into binary via -tags default)
-    ├── admin-ui
-    ├── api-rest
-    └── scheduler-cron
-```
-
-> **Note:** Phase 1 core has no external dependencies beyond the single binary. Database and cache are not needed for single-node — the in-memory event bus and local config files are sufficient. In Phase 2, database and cache are added as modules (`database-postgres`, `cache-redis`), not as core services.
-
-### Characteristics
-- Single `docker-compose up`
-- All modules compiled into one binary (default preset)
-- In-memory event bus (zero external dependencies for single-node)
-- Local filesystem storage
-- **Just as easy as installing Sonarr**
-
-### Build Options
-
-```bash
-# Default preset — includes admin UI, REST API, cron scheduler
-go build -tags default ./cmd/muxcored
-
-# Bare core — zero modules, just the fabric
-go build ./cmd/muxcored
-
-# Custom preset — create your own imports file with the modules you want
-```
+**MuxCore scales from a single machine to a globally distributed cluster without changing the architecture.** Start simple — one Docker container, like Sonarr. Grow to multiple machines when you need to.
 
 ---
 
-## Phase 2: Clustering
+## Phase 1: Single Machine
 
-**Goal:** Distributed workers, failover, shared state.
+The simplest setup — one machine, one binary, all modules compiled in.
+
+```
+docker compose up
+```
+
+### What You Get
+
+```
+┌──────────────────────────┐
+│      Docker Host          │
+│                           │
+│  ┌──────────────────────┐ │
+│  │  MuxCore              │ │
+│  │  (core + all modules) │ │
+│  │                       │ │
+│  │  HTTP API  → :8080   │ │
+│  │  gRPC Mesh → :9090   │ │
+│  │  Admin UI             │ │
+│  └──────────────────────┘ │
+└──────────────────────────┘
+```
+
+- Single binary with embedded modules
+- In-memory event bus (zero external dependencies)
+- Local filesystem storage
+- No database needed for single-node
+- **Just as easy as installing Sonarr**
+
+### Build Variants
+
+```bash
+# Default preset — admin UI, REST API, scheduler
+go build -tags default ./cmd/muxcored
+
+# Bare loom — zero modules, just the platform
+go build ./cmd/muxcored
+
+# Custom preset — create your own imports file
+go build -tags mypreset ./cmd/muxcored
+```
+
+### Configuration
+
+All settings go in `muxcore.json` or environment variables. See [Getting Started](Getting-Started) for the full config reference.
+
+---
+
+## Phase 2: Multiple Machines
+
+Add worker nodes for distributed transcoding, storage, and failover.
 
 ```
 ┌─────────────────────┐
-│   MuxCore Node 1    │  (primary)
+│   MuxCore Node 1    │  (primary — API, UI, event bus)
 │   - Core services   │
-│   - NATS            │
-│   - DB module       │  (database-postgres, database-sqlite, etc.)
-│   - Cache module    │  (cache-redis, cache-valkey, etc.)
+│   - Database module │
+│   - Cache module    │
 └─────────┬───────────┘
           │
     ┌─────┴─────────────┐
@@ -58,27 +72,50 @@ go build ./cmd/muxcored
 │ Worker 1    │  │ Worker 2      │
 │ - Transcoder│  │ - Transcoder  │
 │ - GPU: RTX  │  │ - GPU: GTX    │
+│ - Local SSD  │  │ - Local SSD   │
 └─────────────┘  └───────────────┘
 ```
 
 ### New Capabilities
-- Distributed transcoding across multiple GPUs
-- Worker failover (if Worker 1 dies, tasks move to Worker 2)
-- Shared task queue (backed by cache module, e.g. cache-redis)
-- Shared metadata state (backed by database module, e.g. database-postgres)
-- Module mobility (move a module to a different node)
+- **Distributed transcoding** — tasks go to the least-loaded GPU
+- **Worker failover** — if worker 1 dies, tasks move to worker 2
+- **Shared task queue** — backed by cache module (Redis/Valkey)
+- **Shared metadata** — backed by database module (Postgres/SQLite)
+- **Module mobility** — move a module to a different machine
 
-> **Note:** PostgreSQL and Redis are not built into core. They are modules implementing the `DatabaseProvider` and `CacheProvider` contracts. Users pick their database and cache by installing the appropriate module — just like they pick a downloader or indexer.
+### Database and Cache Are Modules
+
+PostgreSQL and Redis are not built into core. They're modules you install:
+
+```yaml
+# docker-compose.yml
+services:
+  muxcore:
+    image: muxcore-media/core:latest
+    environment:
+      - MUXCORE_DATABASE_DRIVER=postgres
+      - MUXCORE_DATABASE_URL=postgres://...
+      - MUXCORE_CACHE_DRIVER=redis
+      - MUXCORE_CACHE_URL=redis://...
+
+  postgres:
+    image: postgres:16
+
+  redis:
+    image: redis:7
+```
+
+Pick the database and cache that fit your setup — SQLite for single-node, Postgres for multi-node, Redis or Valkey for caching.
 
 ---
 
-## Phase 3: Kubernetes / Nomad Native
+## Phase 3: Kubernetes
 
-**Goal:** Full cloud-native orchestration.
+Full cloud-native orchestration:
 
 ```
 ┌───────────────────────────────────────┐
-│           Kubernetes Cluster           │
+│         Kubernetes Cluster             │
 │                                       │
 │  ┌──────────┐  ┌──────────┐          │
 │  │ MuxCore  │  │ MuxCore  │  (HA)    │
@@ -104,54 +141,67 @@ go build ./cmd/muxcored
 
 ### New Capabilities
 - Auto-scaling worker pools
-- Multi-node PostgreSQL (HA)
-- Redis Cluster
-- NATS Cluster
+- Multi-node database (HA Postgres)
+- Redis/Valkey cluster
 - Helm chart deployment
-- GitOps (Flux/Argo)
+- GitOps (Flux/ArgoCD)
 - Multi-tenant support
 
 ---
 
-## Deployment Environments
+## Clustering: Auto-Join
 
-MuxCore should work across:
+When you add a new node, it can automatically join the existing cluster:
 
-| Environment | Phase 1 | Phase 2 | Phase 3 |
-|-------------|---------|---------|---------|
-| **Home lab** | Docker compose | Cluster | K3s |
-| **Seedbox** | Single binary | Cluster | K8s |
-| **Enterprise** | — | Cluster | K8s/Nomad |
-| **Media provider** | — | — | Full K8s |
+### On the New Node
 
-## Module Deployment
+Set seed nodes and join token in `muxcore.json`:
 
-### Phase 2+: Distributed Module Deployment *(planned)*
+```json
+{
+  "grpc": {
+    "addr": ":9090",
+    "seed_nodes": ["primary-node:9090"],
+    "join_token": "my-secret-cluster-token"
+  }
+}
+```
 
-Phase 1 uses compile-time modules (all modules compiled into a single binary).
+Or with environment variables:
 
-Each module gets its own container:
+```bash
+export MUXCORE_GRPC_SEED_NODES="primary-node:9090,backup-node:9090"
+export MUXCORE_CLUSTER_JOIN_TOKEN="my-secret-cluster-token"
+```
+
+### What Happens
+
+1. New node starts → contacts seed nodes
+2. Presents join token → seed node validates it
+3. Receives cluster member list + leader ID
+4. Registers with the cluster
+5. Other nodes discover it via cluster events
+
+---
+
+## Module Deployment (Multi-Machine)
+
+In Phase 2+, modules can run as separate containers:
 
 ```yaml
-# docker-compose.yml (Phase 2)
+# docker-compose.yml
 services:
   muxcore:
     image: muxcore-media/core:latest
 
   downloader-qbittorrent:
-    image: muxcore-media/module-downloader-qbittorrent:latest
+    image: muxcore-media/downloader-qbittorrent:latest
     environment:
-      - MUXCORE_ADDR=:8080
-      - MODULE_TOKEN=${QBITTORRENT_TOKEN}
-
-  media-movies:
-    image: muxcore-media/module-media-movies:latest
-    environment:
-      - MUXCORE_ADDR=:8080
-      - MODULE_TOKEN=${MEDIA_MOVIES_TOKEN}
+      - MUXCORE_ADDR=muxcore:8080
+      - MODULE_TOKEN=***
 
   transcoder-ffmpeg:
-    image: muxcore-media/module-transcoder-ffmpeg:latest
+    image: muxcore-media/transcoder-ffmpeg:latest
     deploy:
       resources:
         reservations:
@@ -161,14 +211,31 @@ services:
               capabilities: [gpu]
 ```
 
-## Configuration Management
+---
 
-- **Phase 1:** YAML config file + env vars
-- **Phase 2:** etcd/Consul for distributed config
-- **Phase 3:** Kubernetes ConfigMaps + Secrets
+## Deployment Environments
 
-## Health & Observability
+| Environment | Phase 1 | Phase 2 | Phase 3 |
+|-------------|---------|---------|---------|
+| **Home lab** | Docker Compose | Cluster | K3s |
+| **Seedbox** | Single binary | Cluster | K8s |
+| **Enterprise** | — | Cluster | K8s/Nomad |
+| **Media provider** | — | — | Full K8s |
 
-- **Phase 1:** Logging + health endpoints + trace ID propagation (W3C-style request tracing via `X-Trace-Id` header and internal context propagation)
-- **Phase 2:** Prometheus metrics + Grafana dashboards
-- **Phase 3:** Full OpenTelemetry tracing (OTLP export, spans, distributed context), centralized logging (Loki/ELK)
+---
+
+## Observability
+
+| Phase | What You Get |
+|-------|-------------|
+| **Phase 1** | Structured logging, `/health` endpoint, trace ID propagation |
+| **Phase 2** | Prometheus metrics, Grafana dashboards, audit logs |
+| **Phase 3** | Distributed tracing, centralized logging (Loki/ELK) |
+
+---
+
+## Next Steps
+
+- [Getting Started](Getting-Started) — single-machine setup
+- [Security](Security) — TLS, mTLS, and join token configuration
+- [Roadmap](Roadmap) — what's coming next

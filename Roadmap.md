@@ -1,122 +1,117 @@
 # Roadmap
 
+**What's built, what's in progress, and where MuxCore is going.**
+
 > Tracked in [GitHub Project: MuxCore Roadmap](https://github.com/orgs/Muxcore-Media/projects/1)
 
-## MVP (Initial Release)
+---
 
-**Goal:** Prove the architecture. Compete with \*arr on simplicity while demonstrating modularity.
+## MVP (Current)
 
-### Core
-- [x] Module system (lifecycle, registry)
-- [x] Event bus (in-memory pub/sub; NATS available as module)
-- [x] Basic scheduler (extracted to `scheduler-cron` module)
-- [x] REST API gateway (extracted to `api-rest` module)
-- [x] Web UI shell (HTMX + Go templates + Tailwind CSS, extracted to `admin-ui` module)
-- [x] ServiceRegistry + RouteRegistrar interfaces
-- [x] Auto-registration via `contracts.Register()`
-- [x] Default preset (`-tags default`)
+**Status:** Deployed and operational.
 
-### Modules
-- [x] Auth: Local accounts + API tokens provider
-- [x] Downloader: qBittorrent connector
-- [x] Indexer: Jackett/Prowlarr connector
-- [x] Media Manager: Movies (basic Radarr replacement)
-- [x] Media Library: Simple scan + import
-- [x] Playback: Jellyfin connector
-- [x] Notification: Discord provider
-- [x] Workflow Engine: request → search → download → import → notify
+### Core Platform
+- [x] Module system — lifecycle, registry, auto-registration
+- [x] Event bus — in-memory pub/sub (NATS available as module)
+- [x] REST API gateway with health endpoint
+- [x] Admin UI shell (HTMX + Go templates + Tailwind)
+- [x] gRPC mesh — inter-module communication with TLS
+- [x] Storage orchestrator — capability-based provider routing
+- [x] Auto-join cluster membership with join token auth
 
-### Features
-- [x] Request a movie
-- [x] Search indexers
-- [x] Download via qBittorrent
-- [x] Import into library
-- [x] Notify on completion
+### Infrastructure Contracts
+- [x] AuthProvider + Authorizer — pluggable authentication and RBAC
+- [x] SecretsProvider — API keys and passwords
+- [x] DatabaseProvider — persistent storage (SQLite, Postgres)
+- [x] CacheProvider + CacheLayer — ephemeral state, locks, pub/sub
+- [x] RateLimiterProvider — API request throttling
+- [x] HealthMonitor — periodic module health checks
+- [x] AuditLogger — security-relevant action recording
+- [x] WorkerPool — distributed task scheduling
+- [x] Cluster — node membership, leader election
+- [x] Scheduler — cron-style task scheduling
+- [x] BackupProvider — backup and restore
+- [x] SettingsProvider — module configuration UI
+- [x] MetricsProvider — counters, gauges, histograms
+- [x] TracingProvider — distributed request tracing
+- [x] CircuitBreaker — fail-fast inter-module protection
+- [x] ConfigWatcher — runtime service change notifications
+- [x] DeadLetterProvider — failed event storage and replay
+- [x] CallPolicyProvider — inter-module access control
+- [x] IdentityProvider — caller identity extraction
+- [x] StructuredLogger — structured leveled logging
+- [x] RetryProvider — retry with backoff and jitter
+- [x] IdempotencyProvider — duplicate request prevention
+- [x] FeatureFlagProvider — gradual rollouts and kill switches
+- [x] SerializationProvider — content-type negotiation
+- [x] EncryptionProvider — envelope encryption with key rotation
+- [x] DistributedLockProvider — cross-machine coordination
+- [x] DataRedactionProvider — PII stripping before logging
+- [x] EventStore — durable append-only event log
 
-### Deployment
-- [x] Docker Compose (single node)
-- [x] Setup wizard
-- [x] Basic configuration UI
-
-### Marketplace
-- [x] Marketplace catalog format (`catalog.json`)
+### SDK
+- [x] Go mock package — in-memory bus, mock registry for testing
 - [x] Module metadata format (`muxcore.json`)
-- [x] Official marketplace repo (`marketplace-catalog`)
-- [x] Official vs third-party distinction (by GitHub org)
-- [x] Marketplace browser in admin UI
+- [x] Marketplace catalog format (`catalog.json`)
+
+### Domain Contracts
+- [x] contracts-downloader
+- [x] contracts-playback
+- [x] contracts-media
+- [x] contracts-indexer
+- [x] contracts-transcoder
+- [x] contracts-workflow
+- [x] contracts-metadata
+- [x] contracts-artwork
+- [x] contracts-content
+- [x] contracts-discovery
+- [x] contracts-quality
+- [x] contracts-mediainfo
+- [x] contracts-resolver
+- [x] contracts-notification
+- [x] contracts-importlist
+- [x] contracts-tag
+- [x] contracts-filewatcher
 
 ---
 
 ## Phase 2: Distributed
 
-**Goal:** Prove distributed architecture. Multi-node, failover, worker pools.
+**Status:** Infrastructure complete. Modules in development.
 
-- [x] Multi-node clustering — extracted to `cluster-gossip` module (#21)
-- [x] Distributed worker pool (#22, renamed from "Distributed transcoding pool") — `worker-pool` module
-- [x] Worker failover and task redistribution (#23) — `worker-pool` module
-- [x] Storage abstraction and orchestrator layer (#53)
-- [x] Storage policies — hot/cold tiering (#25) — `storage-tiering` module
-- [x] Audit logging (#27) — `audit-logger` module
-- [x] Prometheus metrics + Grafana dashboards (#28) — `prometheus-metrics` module
-- [x] DatabaseProvider contract (#61)
-- [x] CacheProvider contract (#62)
-- [x] Go Module SDK (#54)
-- [x] Configuration management system (#55)
-- [x] gRPC protobuf contract definitions (#56)
-- [x] Event schema and versioning system (#57)
-- [x] Module health checking and aggregation (#58)
-- [x] API rate limiting (#59)
-- [x] Module dependency resolution (#60)
-- [x] Multi-kind module registration (#63) — one module, multiple Kinds
-- [x] Capability-based service discovery (#64) — FindByCapability
-- [x] Auth gateway middleware (#65) — session validation, RBAC enforcement
-- [x] Module-defined metadata schema system (#75) — modules declare their media type's fields, core validates
-- [x] Tag system contract (#66)
-- [x] Automated backup and restore contract (#67)
-- [x] Import list contract (#68) — watchlist sync from external services
-- [x] Settings provider interface (#69) — UI composition for module config
-- [x] Multi-agent notification contract (#70)
-- [x] Quality profile and release decision contract (#71)
-- [x] Custom format and release profile contract (#72)
-- [x] Folder watcher and filesystem event contract (#73)
-- [x] Media info and codec analysis contract (#74)
-
-> Phase 2 infrastructure and contracts are complete. The modules below are a mix
-> of shipped and in-development — the unchecked items remain future work.
-
-### Modules
+### Modules (Shipped)
 - [x] Distributed worker pool (`worker-pool`)
 - [x] Storage tiering engine (`storage-tiering`)
-- [x] Audit logger (`audit-logger`)
-- [x] Prometheus metrics (`prometheus-metrics`)
-- [ ] Native torrent engine
-- [ ] SABnzbd downloader
-- [ ] Debrid downloader
-- [ ] TV Manager (Sonarr replacement)
-- [ ] Music Manager (Lidarr replacement)
-- [ ] Supplementary content provider — subtitles, lyrics, chapters (Bazarr replacement)
-- [ ] Transcoder: FFmpeg with GPU support
+- [x] Audit logger module (`audit-logger`)
+- [x] Prometheus metrics module (`prometheus-metrics`)
 - [x] PostgreSQL database provider (`database-postgres`)
 - [x] Redis cache provider (`cache-redis`)
-- [ ] OIDC/SSO auth provider (`auth-oidc`)
-- [ ] S3/MinIO storage provider (`storage-s3`)
+
+### Modules (In Development)
+- [ ] Native torrent engine (built-in, no qBittorrent dependency)
+- [ ] SABnzbd downloader
+- [ ] Debrid downloader (Real-Debrid, AllDebrid)
+- [ ] TV Manager (Sonarr replacement)
+- [ ] Music Manager (Lidarr replacement)
+- [ ] Subtitle/Lyrics provider (Bazarr replacement)
+- [ ] FFmpeg transcoder with GPU support
+- [ ] OIDC/SSO auth provider
+- [ ] S3/MinIO storage provider
 
 ---
 
 ## Phase 3: Platform
 
-**Goal:** Become a true orchestration platform. K8s-native, multi-tenant, language-agnostic modules.
+**Goal:** K8s-native, multi-tenant, language-agnostic modules.
 
 - [ ] Kubernetes operator
 - [ ] Helm chart
 - [ ] Multi-tenant support
 - [ ] Language-agnostic module SDK (Python, TypeScript, Rust)
-- [x] Module marketplace / registry (runtime install) (#40)
-- [ ] OpenTelemetry tracing
-- [ ] gRPC module mesh with mTLS
-- [ ] Module sandboxing (gVisor)
+- [ ] Module marketplace with runtime install
+- [ ] Module sandboxing (gVisor/Firecracker isolation)
 
-### Modules
+### Modules (Planned)
 - [ ] Book Manager (Readarr replacement)
 - [ ] Manga/Comic Manager
 - [ ] Audiobook Manager
@@ -129,29 +124,28 @@
 
 ## Long-Term Vision
 
-### Killer Features (Undifferentiated in Current Market)
+### Features Undifferentiated in the Current Market
 
-| Feature | Description |
-|---------|-------------|
-| **Distributed transcoding pool** | GPU workers anywhere on the network |
-| **Intelligent orchestration** | Move workload to idle GPU, auto-balance storage, predictive pre-transcoding |
-| **Unified media graph** | Single metadata system across movies, TV, books, manga, music, audiobooks, podcasts |
-| **Multi-tenant** | Almost nonexistent in homelab media — could be huge |
+| Feature | Why It Matters |
+|---------|---------------|
+| **Distributed transcoding pool** | GPU workers anywhere on the network — use that old gaming PC |
+| **Intelligent orchestration** | Move work to idle GPUs, auto-balance storage, predictive pre-transcoding |
+| **Unified media graph** | Single system across movies, TV, books, manga, music, audiobooks, podcasts |
+| **Multi-tenant** | Almost nonexistent in homelab media — share one instance with friends |
 | **Cross-media awareness** | Request an anime → discovers manga + light novel adaptations |
 | **Storage abstraction** | Local, S3, Ceph, Glacier — transparent to the user |
 
-### Market Positioning Options
-
-| Path | Description |
-|------|-------------|
-| **Option A: Ultimate Homelab Media OS** | Most likely success path. The "Unraid of media management." |
-| **Option B: Distributed Content Processing Platform** | Enterprise direction. Media companies, streaming services. |
-| **Option C: Media Kubernetes** | Most ambitious. Generalized orchestration for all media workloads. |
-
-### Recommended Positioning
+### Positioning
 
 > **"Distributed event-driven media orchestration platform"**
 >
 > Not "replacement for Sonarr."
 
-That framing changes architecture decisions and makes the project far more coherent.
+MuxCore is not just a better *arr. It's a fundamentally different architecture — a fabric where every capability is a pluggable thread and the loom never changes.
+
+---
+
+## Next Steps
+
+- [Core Concepts](Core-Concepts) — understand the architecture behind the roadmap
+- [Getting Started](Getting-Started) — try it yourself

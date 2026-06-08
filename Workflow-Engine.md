@@ -1,42 +1,32 @@
 # Workflow Engine
 
-## Overview
+**Workflows (tapestries) are MuxCore's killer feature.** They're multi-step automation pipelines that coordinate many modules to accomplish a goal — like acquiring a movie from request to notification — without hardcoding any step.
 
-The workflow engine is arguably the **core product** of MuxCore. It orchestrates multi-step pipelines across modules without implementing any step directly.
+---
 
-## Why a Workflow Engine?
+## What Is a Tapestry?
 
-Existing \*arr stacks have implicit, hardcoded workflows:
+In the *arr world, workflows are implicit and hardcoded:
+
 ```
 Sonarr: Search → Download → Move → Rename → Notify
 ```
 
-MuxCore makes workflows **explicit, configurable, and extensible**:
+You can't change the steps. You can't add steps. If you want subtitles fetched before import, that's a separate program (Bazarr) with its own scheduler.
+
+In MuxCore, workflows are **explicit, configurable, and extensible**:
+
 ```
-User defines: Request → Metadata → Search → Download → Verify → Extract → Analyze → Transcode → Supplementary Content → Import → Notify
-```
-
-## Workflow Definition
-
-```go
-type WorkflowDefinition struct {
-    ID    string
-    Name  string
-    Steps []WorkflowStep
-}
-
-type WorkflowStep struct {
-    Name    string         // Human-readable step name
-    Handler string         // Module that handles this step
-    Input   map[string]any // Parameters for this step
-    Retry   int            // Max retry attempts
-    Timeout int            // Timeout in seconds
-}
-
-// Advanced workflow features (conditional steps, parallel execution, compensation) planned for Phase 2.
+You define: Request → Metadata → Search → Download → Verify → Extract → Analyze → Transcode → Subtitles → Import → Notify
 ```
 
-### Example Workflow: Movie Import
+Each step is handled by a different module. The workflow engine orchestrates — it doesn't implement any step directly.
+
+---
+
+## A Real Example
+
+Here's a tapestry for importing a movie:
 
 ```yaml
 id: movie-request
@@ -55,7 +45,7 @@ steps:
   - name: download
     handler: downloader-qbittorrent
     retry: 1
-    timeout: 0  # no timeout, download may take hours
+    timeout: 0       # no timeout — downloads can take hours
 
   - name: verify
     handler: verifier-builtin
@@ -77,8 +67,8 @@ steps:
     retry: 1
     timeout: 3600
 
-  - name: content-fetch
-    handler: content-subtitle  # kind "subtitle" — also works for "lyrics" with a different handler
+  - name: subtitles
+    handler: content-subtitle
     retry: 2
     timeout: 120
 
@@ -93,64 +83,167 @@ steps:
     timeout: 10
 ```
 
+---
+
+## How It Works
+
+### Starting a Tapestry
+
+```go
+engine, _ := fabric.Registry.FindByCapability("workflow")
+result, err := engine.Run(ctx, "movie-request", map[string]any{
+    "title": "The Terminator",
+    "quality": "2160p",
+})
+```
+
+### The Engine Executes Each Step
+
+```
+Step 1: metadata-tmdb → looks up movie details
+    ↓ success
+Step 2: indexer-prowlarr → searches for releases
+    ↓ success  
+Step 3: downloader-qbittorrent → starts download, waits for completion
+    ↓ success
+Step 4: verifier-builtin → checks file integrity
+    ↓ success
+Step 5: extractor-unpackerr → unpacks archives
+    ↓ success
+Step 6: analyzer-builtin → checks codec, resolution, bitrate
+    ↓ success
+Step 7: transcoder-ffmpeg → creates optimized versions
+    ↓ success
+Step 8: content-subtitle → fetches subtitles
+    ↓ success
+Step 9: media-movies → imports into library
+    ↓ success
+Step 10: notifier-discord → sends completion message
+```
+
+### If a Step Fails
+
+```
+Step 4: verifier-builtin → FAILS (corrupt download)
+    ↓
+Retry 1: wait 5 seconds → FAILS
+    ↓
+Retry 2: wait 25 seconds → FAILS
+    ↓
+Retry 3: wait 125 seconds → FAILS
+    ↓
+Tapestry fails → notification sent → manual review
+```
+
+---
+
 ## Key Features
 
-### Retries with Backoff
+### Retries with Exponential Backoff
+
+When a step fails, the engine retries with increasing delays:
+
 ```
 Attempt 1: immediate
-Attempt 2: 5s delay
-Attempt 3: 25s delay
-Attempt 4: 125s delay (exponential backoff)
+Attempt 2: 5 second delay
+Attempt 3: 25 second delay
+Attempt 4: 125 second delay
 ```
+
+Each step configures its own retry count.
 
 ### Idempotency
-The same request processed twice should not result in double downloads, double imports, etc. Idempotency keys are generated from the request and tracked.
+
+Running the same request twice doesn't cause double downloads or double imports. The engine generates an idempotency key from the request parameters:
 
 ```go
-idempotencyKey := hash(mediaType + imdbID + quality + season + episode)
+idempotencyKey := hash(mediaType + title + quality + season + episode)
 ```
 
-### Advanced Features *(planned for Phase 2)*
+If that key was already processed, the engine returns the cached result instead of re-executing.
 
-Advanced workflow features including compensation (undoing partial work on failure), conditional step execution, parallel step execution, and fallback handler chains are planned for Phase 2.
+### Timeouts
 
-## Workflow Execution
+Each step has its own timeout. Downloads can be unlimited (timeout: 0). Metadata lookups might have 30 seconds. Transcodes might have an hour.
 
-```go
-type WorkflowEngine interface {
-    Define(ctx, WorkflowDefinition) error
-    Run(ctx, workflowID string, params map[string]any) (string, error)
-    Status(ctx, runID string) (WorkflowRun, error)
-    Cancel(ctx, runID string) error
-}
+---
+
+## Built-In Tapestries
+
+MuxCore ships with default workflow definitions. Users can modify these or create their own:
+
+| Tapestry | Purpose |
+|----------|---------|
+| `movie-request` | Full movie acquisition — search through import |
+| `tv-request` | TV episode acquisition |
+| `music-request` | Music album acquisition |
+| `book-request` | Book acquisition |
+| `media-transcode` | Re-encode existing media |
+| `media-migrate` | Move media between storage providers |
+| `media-backup` | Backup to cold storage |
+| `library-scan` | Scan and import existing media files |
+
+> **Note:** Built-in tapestries are templates. In practice, you'll customize them for your setup — different downloaders, different notification services, optional steps.
+
+---
+
+## Advanced Features (Planned)
+
+### Compensation — Undo on Failure
+
+If step 7 fails after step 3 succeeded, the engine runs compensation handlers:
+
+```
+Step 3: download → started        [compensation: cancel download]
+Step 7: import → started          [compensation: remove partial import]
+Step 8: notify → not reached
 ```
 
-## Built-In Workflows
+### Parallel Steps
 
-MuxCore ships with sensible default workflows:
+Steps that don't depend on each other run simultaneously:
 
-| Workflow | Description |
-|----------|-------------|
-| `movie-request` *(planned)* | Full movie acquisition pipeline |
-| `tv-request` *(planned)* | TV episode acquisition |
-| `music-request` *(planned)* | Music album acquisition |
-| `book-request` *(planned)* | Book acquisition |
-| `media-transcode` *(planned)* | Transcoding pipeline |
-| `media-migrate` *(planned)* | Move media between storage providers |
-| `media-backup` *(planned)* | Backup to cold storage |
-| `library-scan` *(planned)* | Scan and import existing media |
+```
+metadata-lookup ─┬─→ indexer-search-1 (torrent)
+                 └─→ indexer-search-2 (usenet)
+                          │
+                    first one wins
+```
 
-Built-in workflows are planned. In Phase 1, workflows must be defined manually.
+### Conditional Steps
+
+Skip steps based on results:
+
+```yaml
+- name: transcode
+  handler: transcoder-ffmpeg
+  condition: "media.codec != 'h264'"   # only transcode if not already h264
+```
+
+### Fallback Chains
+
+Try handlers in order until one succeeds:
+
+```yaml
+- name: metadata-lookup
+  handlers: [metadata-tmdb, metadata-tvdb, metadata-imdb]
+```
+
+---
 
 ## Power Use Cases
 
 ### Intelligent Orchestration
-- **Move workload to idle GPU** — Transcoding scheduler picks the least-loaded GPU worker
-- **Auto-balance storage** — Move media to the provider with most free space
-- **Prioritize by popularity** — Recently watched media stays on fast storage
-- **Predictive pre-transcoding** — Transcode next episode while watching current
 
-### Cross-Media Workflows
+- **Move workload to idle GPU** — transcoding scheduler picks the least-loaded worker
+- **Auto-balance storage** — move media to the provider with the most free space
+- **Prioritize by popularity** — recently watched media stays on fast storage
+- **Predictive pre-transcoding** — transcode the next episode while you're watching the current one
+
+### Cross-Media Awareness
+
+A tapestry can coordinate across media types — something impossible in siloed *arr stacks:
+
 ```
 User adds an anime series
   → Checks for manga adaptation
@@ -158,4 +251,23 @@ User adds an anime series
   → Offers to track and download all related media
 ```
 
-This cross-media awareness is impossible in siloed \*arr stacks.
+---
+
+## Workflow Engine Interface
+
+```go
+type WorkflowEngine interface {
+    Define(ctx context.Context, def WorkflowDefinition) error
+    Run(ctx context.Context, workflowID string, params map[string]any) (string, error)
+    Status(ctx context.Context, runID string) (WorkflowRun, error)
+    Cancel(ctx context.Context, runID string) error
+}
+```
+
+---
+
+## Next Steps
+
+- [Module System](Module-System) — modules that handle workflow steps
+- [Event System](Event-System) — how step transitions are communicated
+- [Writing Modules](Writing-Modules) — build a module that participates in workflows

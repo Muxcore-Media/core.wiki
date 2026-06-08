@@ -1,50 +1,141 @@
 # Event System
 
-## Philosophy
+**Events are how modules communicate in MuxCore.** They're the signals that travel through the fabric — when something happens, an event goes out, and any module that cares can react.
 
-> **Event-driven everything.** Do NOT tightly couple modules.
+---
 
-MuxCore uses events as the primary integration pattern. Modules publish events when state changes; other modules subscribe to react.
+## What Are Events?
 
-## Event Bus
+Think of events like notifications on your phone. When a download finishes, the downloader doesn't need to know about media managers, transcoders, or notification senders. It just publishes a "download complete" event. Any module that subscribed to that event reacts accordingly.
 
-MuxCore provides an **in-memory event bus** by default. NATS is available as an optional module (`eventbus-nats`) for distributed messaging.
+In the *arr world, integrations are hardcoded: Sonarr knows it needs to tell qBittorrent to download, then tell Plex to refresh. In MuxCore, the downloader just announces "I'm done." Everything else figures itself out.
 
-**Core defines only module-lifecycle and cluster-lifecycle event types.** Domain event types (`download.*`, `playback.*`, `transcode.*`, etc.) are defined in their respective contract repos.
+---
+
+## How It Works
+
+```
+Module A publishes "download.completed"
+         │
+         ▼
+    ┌──────────┐
+    │ Event Bus │
+    └──────────┘
+         │
+    ┌────┴────┬──────────┐
+    ▼         ▼          ▼
+Module B   Module C   Module D
+(import)  (transcode)(notify)
+```
+
+The publisher doesn't know who's listening. Subscribers don't know who published. The event bus connects them.
+
+---
 
 ## Event Structure
 
+Every event has the same shape:
+
 ```go
 type Event struct {
-    ID          string
-    Type        string    // e.g., "download.completed" (defined in contracts-downloader)
-    Source      string    // e.g., "module:downloader-qbittorrent"
-    Payload     []byte    // JSON or protobuf
-    Metadata    map[string]string
-    Timestamp   time.Time
+    ID        string            // unique ID for this event
+    Type      string            // what kind of event (e.g. "download.completed")
+    Source    string            // which module sent it
+    Payload   []byte            // the data (JSON or protobuf)
+    Metadata  map[string]string // extra context
+    Timestamp time.Time         // when it happened
+    TraceID   string            // for tracing across services
 }
 ```
 
-## Fabric Events (in core)
+---
 
-| Event | Description |
-|-------|-------------|
-| `module.registered` | Module discovered and registered |
-| `module.unregistered` | Module removed |
-| `module.degraded` | Module running with reduced capabilities |
-| `cluster.node.joined` | Node joined the cluster |
-| `cluster.node.left` | Node left the cluster |
-| `cluster.leader.changed` | Cluster leader changed |
+## Publishing Events
 
-## Domain Events (in contract repos)
+### Simple Publish
 
-Domain event types and payloads are defined in their respective contract repos:
+```go
+payload, _ := json.Marshal(map[string]string{
+    "download_id": "abc123",
+    "title":       "Movie Title",
+})
+
+fabric.EventBus.Publish(ctx, contracts.Event{
+    Type:    "download.completed",
+    Source:  "downloader-qbittorrent",
+    Payload: payload,
+})
+```
+
+### Publishing with Domain Events
+
+Domain event types and payloads are defined in contract repos:
+
+```go
+import dl "github.com/Muxcore-Media/contracts-downloader"
+
+payload, _ := json.Marshal(dl.DownloadCompletedPayload{
+    DownloadID: id,
+    Title:      title,
+    FileSize:   size,
+})
+
+fabric.EventBus.Publish(ctx, contracts.Event{
+    Type:    dl.EventDownloadCompleted,  // "download.completed"
+    Source:  "downloader-qbittorrent",
+    Payload: payload,
+})
+```
+
+---
+
+## Subscribing to Events
+
+```go
+import dl "github.com/Muxcore-Media/contracts-downloader"
+
+fabric.EventBus.Subscribe(ctx, dl.EventDownloadCompleted,
+    func(ctx context.Context, event contracts.Event) error {
+        var payload dl.DownloadCompletedPayload
+        if err := json.Unmarshal(event.Payload, &payload); err != nil {
+            return err
+        }
+        // React to the download finishing
+        // Import into library, start transcode, send notification...
+        return nil
+    })
+```
+
+Subscribe to `"*"` to receive every event.
+
+---
+
+## System Events (Built Into Core)
+
+Core defines a small set of infrastructure events. Everything else is defined in domain contract repos.
+
+| Event | When It Fires | Payload |
+|-------|--------------|---------|
+| `module.registered` | Module joins the fabric | `{module_id, version}` |
+| `module.unregistered` | Module is removed | `{module_id}` |
+| `module.degraded` | Module running with reduced capabilities | `{module_id, error}` |
+| `cluster.node.joined` | Machine joins the cluster | `{node_id, grpc_addr, http_addr}` |
+| `cluster.node.left` | Machine leaves the cluster | `{node_id}` |
+| `cluster.node.degraded` | Machine running degraded | `{node_id}` |
+| `cluster.leader.changed` | New cluster leader elected | `{node_id}` |
+| `storage.tier.transition` | Object moved between storage tiers | (varies) |
+
+---
+
+## Domain Events
+
+Domain events are defined in their respective contract repos. Here are the common ones:
 
 | Contract Repo | Example Events |
 |---------------|----------------|
-| `contracts-media` | `library.item.added`, `library.item.removed` |
 | `contracts-downloader` | `download.started`, `download.completed`, `download.failed` |
-| `contracts-playback` | `playback.started`, `playback.stopped`, `stream.*` |
+| `contracts-media` | `library.item.added`, `library.item.removed` |
+| `contracts-playback` | `playback.started`, `playback.stopped` |
 | `contracts-transcoder` | `transcode.started`, `transcode.completed`, `transcode.failed` |
 | `contracts-metadata` | `metadata.fetched` |
 | `contracts-artwork` | `artwork.fetched` |
@@ -53,68 +144,175 @@ Domain event types and payloads are defined in their respective contract repos:
 | `contracts-quality` | `quality.decision`, `format.matched` |
 | `contracts-mediainfo` | `media.analyzed` |
 
-## Publishing Events
+---
+
+## Real Example: Movie Request Flow
+
+Here's how a full movie request flows through events:
+
+```
+1. User clicks "Request Movie" in the UI
+   → publishes "media.requested"
+
+2. Workflow engine receives "media.requested"
+   → starts the "movie-request" tapestry
+   → Step 1: calls metadata provider directly (gRPC)
+   → Step 2: calls indexer directly (gRPC)
+
+3. Downloader receives task
+   → publishes "download.started"
+   → ... time passes ...
+   → publishes "download.completed"
+
+4. Media manager receives "download.completed"
+   → imports the file
+   → publishes "library.item.added"
+
+5. Transcoder receives "library.item.added"
+   → transcodes to additional qualities
+   → publishes "transcode.completed"
+
+6. Notification module receives "library.item.added"
+   → sends Discord/Telegram/email notification
+```
+
+---
+
+## Event Bus Implementation
+
+By default, MuxCore uses an **in-memory event bus** — fast, zero-config, sufficient for single-node setups. For multi-node deployments, a NATS module (`eventbus-nats`) is available that distributes events across machines.
+
+The in-memory bus:
+- Dispatches events to matching subscribers concurrently
+- Bounds goroutine concurrency to CPU count × 2
+- Auto-generates event IDs and timestamps
+- Propagates trace IDs from context
+
+---
+
+## gRPC Event Service (Multi-Node)
+
+When running across multiple machines, events are relayed through gRPC. Each node runs an EventService with three RPCs:
+
+### Publish — Send an event to a remote node
+
+```
+Node A: EventService.Publish(event) → Node B: delivers to local subscribers
+```
+
+### Subscribe — Stream events from a remote node
+
+```
+Node A: EventService.Subscribe(["download.*"]) → Node B: streams matching events
+```
+
+### Request — Send a request and wait for reply
+
+```
+Node A: EventService.Request(event, timeout) → Node B: processes and returns single event
+```
+
+This is how events travel between machines when you're not using NATS.
+
+---
+
+## gRPC Module Mesh
+
+For direct module-to-module communication, MuxCore provides a gRPC mesh service:
+
+### Call — Invoke a method on another module
+
+```protobuf
+service ModuleMesh {
+  rpc Call(CallRequest) returns (CallResponse);
+  rpc StreamCall(stream CallRequest) returns (stream CallResponse);
+}
+```
+
+Local calls (same machine) are dispatched in-process with zero network overhead. Remote calls go over gRPC. Modules don't need to know which case applies — the mesh handles routing transparently.
+
+### Call Policy
+
+When a `CallPolicyProvider` is registered, the mesh client enforces access control before every call:
 
 ```go
-import dl "github.com/Muxcore-Media/contracts-downloader"
+ctx = contracts.WithCallerID(ctx, "my-module")
+result, err := fabric.Mesh.Call(ctx, "target-module", "Method", payload)
+```
 
-payload, _ := json.Marshal(dl.DownloadCompletedPayload{
-    DownloadID: id,
-    Title:      title,
+The call policy provider checks: "is `my-module` allowed to call `Method` on `target-module`?" If no policy provider is registered, all calls are allowed.
+
+---
+
+## Event Schema Versioning
+
+All event payloads carry a schema version (`EventSchemaVersion = "v1"`). This ensures that as event formats evolve, consumers can detect version mismatches and handle them appropriately.
+
+---
+
+## Best Practices
+
+**Do this:** Publish an event when state changes.
+```go
+bus.Publish(ctx, Event{Type: "download.completed", Payload: payload})
+```
+
+**Not this:** Call another module directly for state changes.
+```go
+// BAD — tight coupling
+mediaManager.Import(download)
+```
+
+**Do this:** Subscribe with specific event types.
+```go
+bus.Subscribe(ctx, "download.completed", handler)
+```
+
+**Not this:** Subscribe to `"*"` and filter manually. (Use `"*"` only for debugging.)
+
+---
+
+## Dead Letter Handling
+
+Critical event handlers can use a Dead Letter provider to prevent silent data loss:
+
+```go
+dl, _ := fabric.Registry.FindByCapability("deadletter")
+fabric.EventBus.Subscribe(ctx, "workflow.step.completed", func(ctx context.Context, event contracts.Event) error {
+    if err := processEvent(event); err != nil {
+        if len(dl) > 0 {
+            dl[0].Module.(contracts.DeadLetterProvider).Store(ctx, event, "my-handler", err)
+        }
+        return err
+    }
+    return nil
 })
-
-deps.EventBus.Publish(ctx, contracts.Event{
-    Type:    dl.EventDownloadCompleted,
-    Source:  "my-downloader",
-    Payload: payload,
-})
 ```
 
-## Subscribing to Events
+Failed events can be inspected, replayed, or discarded later.
+
+---
+
+## Event Store (Event Sourcing)
+
+For modules that need event sourcing — rebuilding state by replaying all past events — MuxCore provides an `EventStore` contract:
 
 ```go
-import dl "github.com/Muxcore-Media/contracts-downloader"
-
-deps.EventBus.Subscribe(ctx, dl.EventDownloadCompleted,
-    func(ctx context.Context, event contracts.Event) error {
-        var payload dl.DownloadCompletedPayload
-        json.Unmarshal(event.Payload, &payload)
-        return nil
-    })
+store, _ := fabric.Registry.FindByCapability("event.store")
+// Append events atomically
+seq, _ := store.Append(ctx, "user-abc123", events)
+// Rebuild state by replaying from the beginning
+events, _ := store.Read(ctx, "user-abc123", 1, 0)
+// Subscribe to live events from the last seen sequence
+ch, _ := store.Subscribe(ctx, "user-abc123", lastSeq+1)
 ```
 
-## Event-Driven Workflow Example
+The EventStore is distinct from the EventBus. The bus is for real-time pub/sub. The store is for state reconstruction via replay.
 
-```
-User clicks "Request Movie"
-  -> publishes media.requested (from contracts-media)
+---
 
-Workflow Engine receives media.requested
-  -> starts "movie-request" workflow
+## Next Steps
 
-Step 1: Metadata Lookup -> request/reply to metadata provider
-Step 2: Indexer Search -> request/reply to indexer modules
-Step 3: Download -> downloader publishes download.completed when done
-Step 4: Import -> publishes library.item.added
-Step 5: Notify -> notification module sends alert
-```
-
-Each step is an event. The workflow engine orchestrates but doesn't implement any step directly.
-
-## Anti-Patterns
-
-### Don't: Direct Module Calls
-```go
-// BAD: Tight coupling
-client := downloader.NewClient()
-client.AddMagnet(magnet)
-```
-
-### Do: Event-Driven
-```go
-// GOOD: Loose coupling
-bus.Publish(ctx, Event{
-    Type: dl.EventDownloadApproved,
-    Payload: payload,
-})
-```
+- [Storage](Storage) — how file storage works
+- [Contracts Reference](Contracts) — EventBus and EventStore interfaces in detail
+- [Writing Modules](Writing-Modules) — using events in your own modules

@@ -1,57 +1,33 @@
-# Contracts & API Reference
+# Contracts Reference
 
-## Overview
-
-All module capabilities are defined by **versioned contracts**. MuxCore uses a two-layer contract architecture:
-
-1. **Fabric contracts** — in `core/pkg/contracts/`. These define the platform infrastructure: module lifecycle, event bus, service registry, storage orchestration, auth sessions, cluster membership. 55 interfaces in 33 files.
-
-2. **Domain contracts** — in 17 independent versioned repos under `github.com/Muxcore-Media/contracts-*`. These define media-specific concepts: download tasks, indexer queries, playback sessions, transcode profiles, media objects, metadata, artwork, notifications, quality profiles, etc.
-
-Core imports NONE of the domain contract repos. Modules import what they need.
+**Every interface in MuxCore, documented.** Contracts are the patterns modules agree to follow. This page catalogs every fabric contract. For domain contracts (media-specific interfaces for downloading, playback, etc.), see [Module System](Module-System).
 
 ---
 
-## Fabric Contracts (in core)
+## How to Read This Page
 
-These are the only contracts that live in `github.com/Muxcore-Media/core/pkg/contracts/`.
+Each contract lists:
+- **What it does** — in plain language
+- **How modules get it** — Fabric field, auto-detected, or runtime discovery
+- **The interface** — Go code for module developers
 
-### Module (module.go)
+> **Not a developer?** You don't need this page. It's a technical reference for people building modules. See [Module System](Module-System) for a friendlier overview.
 
-```go
-type ModuleKind = string  // core has no taxonomy
-type Module interface {
-    Info() ModuleInfo
-    Init(ctx context.Context) error
-    Start(ctx context.Context) error
-    Stop(ctx context.Context) error
-    Health(ctx context.Context) error
-}
-type ModuleInfo struct {
-    ID           string
-    Name         string
-    Version      string
-    Kinds        []string
-    Description  string
-    Author       string
-    Capabilities []string
-    Contracts    []ContractDeclaration
-    DependsOn    []string              // module IDs this module requires initialized first
-}
-type ContractDeclaration struct {
-    Repo      string
-    Version   string
-    Interface string
-}
-```
+---
 
-Every module implements this. Core performs NO interface validation — consumer modules, contract repos, and the marketplace handle compatibility.
+## Fabric Services (Always Available)
 
-### ServiceRegistry (module.go)
+These eight services come pre-wired in the `Fabric` struct. Every module gets them.
+
+### Registry — Module Discovery
+
+**What it does:** The phone book of the platform. Modules use it to find other modules.
+
+**How to get it:** `fabric.Registry`
 
 ```go
-type ServiceRegistry interface {
-    FindByKind(kind string) []ModuleEntry
+type Registry interface {
+    FindByRole(role string) []ModuleEntry
     FindByCapability(cap string) []ModuleEntry
     SupportsCapability(moduleID, cap string) bool
     Resolve(id string) (ModuleEntry, error)
@@ -59,120 +35,529 @@ type ServiceRegistry interface {
 }
 ```
 
-No `RegisterMediaSchema`, `MediaSchema`, or `MediaSchemas` — media schemas are managed by `contracts-media`.
+### EventBus — Publish and Subscribe
 
-### ModuleDeps (module.go)
+**What it does:** The central nervous system. Modules publish events; other modules subscribe.
+
+**How to get it:** `fabric.EventBus`
 
 ```go
-type ModuleDeps struct {
-    Registry   ServiceRegistry
-    EventBus   EventBus
-    Routes     RouteRegistrar
-    Cluster    Cluster
-    Storage    StorageOrchestrator
-    WorkerPool WorkerPool
-    Audit      AuditLogger
-    Mesh       ModuleMeshClient
+type EventBus interface {
+    Publish(ctx context.Context, event Event) error
+    Subscribe(ctx context.Context, eventType string, handler EventHandler) error
+    Unsubscribe(ctx context.Context, eventType string, handler EventHandler) error
 }
 ```
 
-NOT pre-wired: `SecretsProvider`, `DatabaseProvider`, `CacheProvider`, `CacheLayer`, `MetricsProvider`, `NotificationProvider`, `TracingProvider`, `CircuitBreaker`, `ConfigWatcher`, `DeadLetterProvider`, `CallPolicyProvider`, `IdentityProvider`, `StructuredLogger`, `RetryProvider`, `IdempotencyProvider`, `FeatureFlagProvider`, `SerializationProvider`, `EncryptionProvider`, `DistributedLockProvider`, `DataRedactionProvider`, `EventStore`. Discovered via `Registry.FindByCapability()`.
+### StorageOrchestrator — File Storage
 
-### EventBus (events.go)
+**What it does:** Store and retrieve files by ID. Modules never touch filesystem paths.
 
-Core defines only infrastructure events: module-lifecycle (`module.registered`, `module.unregistered`, `module.degraded`), cluster membership (`cluster.node.joined`, `cluster.node.left`, `cluster.node.degraded`, `cluster.leader.changed`), and storage (`storage.tier.transition`, `StorageEventType`). All other event types are in domain contract repos.
+**How to get it:** `fabric.Storage`
 
-### Storage (storage.go)
+```go
+type StorageOrchestrator interface {
+    Get(ctx context.Context, key string) (io.ReadCloser, error)
+    Put(ctx context.Context, key string, data io.Reader, size int64) error
+    Delete(ctx context.Context, key string) error
+    Move(ctx context.Context, src, dst string) error
+    Exists(ctx context.Context, key string) (bool, error)
+    Stat(ctx context.Context, key string) (ObjectInfo, error)
+    List(ctx context.Context, prefix string) ([]ObjectInfo, error)
+    Stream(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error)
+    CapabilityCheck(ctx context.Context, key string) ([]string, error)
+    ProviderCount() int
+}
+```
 
-`StorageOrchestrator` — high-level storage with `Get`, `Put`, `Delete`, `Move`, `Exists`, `Stat`, `List`, `Stream`, `CapabilityCheck`, `ProviderCount`. `StorageProvider` — base blob storage. Capability interfaces: `Streamable`, `Seekable`, `Watchable`, `AtomicMovable`, `Hardlinkable`, `TieredProvider`.
+### RouteRegistrar — HTTP Endpoints
 
-### Auth (auth.go)
+**What it does:** Let modules register their own HTTP handlers.
 
-`AuthProvider`, `Authorizer`.
+**How to get it:** `fabric.Routes`
 
-### Scheduler (scheduler.go)
+```go
+type RouteRegistrar interface {
+    Handle(pattern string, handler http.Handler)
+    HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+```
 
-`Scheduler` with `SchedulerTask` (includes `Extra map[string]any`).
+### Cluster — Multi-Machine Membership
 
-### Cache (cache.go)
+**What it does:** Track which machines are in the cluster, who's the leader. Nil in single-node mode.
 
-`CacheProvider` with `Get`, `Set`, `Delete`, `Exists`, `Incr`, `CompareAndSwap`, `Lock`/`LockHandle`, `Publish`, `Subscribe`. `CacheLayer` for storage read-through caching.
+**How to get it:** `fabric.Cluster`
 
-### Other fabric contracts
+```go
+type Cluster interface {
+    Start(ctx context.Context) error
+    Stop(ctx context.Context) error
+    Members() []NodeInfo
+    Leader() *NodeInfo
+    LocalNode() NodeInfo
+    Events() <-chan ClusterEvent
+    Health(ctx context.Context) error
+    FindNodesByLabel(label, value string) []NodeInfo
+    FindNodesByModule(moduleID string) []NodeInfo
+}
+```
 
-`Cluster`, `WorkerPool`/`Executor`, `DatabaseProvider`, `AuditLogger`, `RateLimiterProvider`, `SecretsProvider`, `MetricsProvider`, `HealthMonitor`, `BackupProvider`/`Backupable`, `SettingsProvider`, `ModuleMeshClient`/`MeshHandler`.
+### WorkerPool — Distributed Tasks
 
-### Tracing (tracing.go)
+**What it does:** Schedule work across multiple machines. Submit a task, it lands on an available worker.
 
-`TracingProvider` + `Span` — provider-agnostic distributed tracing. Not tied to OpenTelemetry; backend is swappable. StartSpan/SetAttribute/SetStatus/End.
+**How to get it:** `fabric.WorkerPool`
 
-### Resilience (circuitbreaker.go)
+```go
+type WorkerPool interface {
+    Submit(ctx context.Context, task WorkerTask) (string, error)
+    Status(ctx context.Context, taskID string) (WorkerTask, error)
+    Cancel(ctx context.Context, taskID string) error
+    List(ctx context.Context, filter *WorkerTaskFilter) ([]WorkerTask, error)
+}
+```
 
-`CircuitBreaker` — Closed/Open/HalfOpen states. `Execute()` wraps calls; `State()` queries. Protects downstream modules from cascading failures.
+### AuditLogger — Security Record
 
-### Configuration (configwatch.go)
+**What it does:** Record who did what, when, from where.
 
-`ConfigWatcher` — subscribe to capability changes. `OnChange()` fires when modules matching a capability are added or removed.
+**How to get it:** `fabric.Audit`
 
-### Events (deadletter.go)
+```go
+type AuditLogger interface {
+    Log(ctx context.Context, entry AuditEntry) error
+    Query(ctx context.Context, filter AuditFilter) ([]AuditEntry, error)
+    Export(ctx context.Context, format string) (io.ReadCloser, error)
+}
+```
 
-`DeadLetterProvider` — `Store`, `Replay`, `Discard` for failed event deliveries. Prevents silent data loss in critical event handlers.
+### ModuleMeshClient — Direct Module Calls
 
-### Security (callpolicy.go)
+**What it does:** Call another module directly for request/response patterns. Local calls are in-process; remote calls go over gRPC.
 
-`CallPolicyProvider` — inter-module access control. `AllowCall(caller, target, method)` checked by mesh client before dispatch. `WithCallerID()` / `CallerIDFromContext()` for identity propagation.
+**How to get it:** `fabric.Mesh`
 
-### Identity (identity.go)
-
-`IdentityProvider` — extracts caller identity from context. Returns `Identity{ID, Kind, Roles, Claims, Extra}`. Provider-agnostic: works identically with JWT validation, API key lookup, mTLS cert extraction, or future protocols. If no provider registered, callers are anonymous.
-
-### Logging (logger.go)
-
-`StructuredLogger` — leveled structured logging (debug/info/warn/error). General-purpose logger distinct from `AuditLogger`. Provider-agnostic: swappable backend (slog, zap, zerolog, or future standard). No-ops when unregistered.
-
-### Retry (retry.go)
-
-`RetryProvider` — retry with configurable backoff, jitter, and max attempts. `RetryPolicy` struct carries `MaxAttempts`, `InitialDelay`, `MaxDelay`, `BackoffFactor`, `Jitter`, `Extra`. Complementary to `CircuitBreaker`: Retry handles transient failures, CircuitBreaker prevents cascading failures. No-ops (single attempt) when unregistered.
-
-### Idempotency (idempotency.go)
-
-`IdempotencyProvider` — `Store(key, result, ttl)` records request keys with cached results. `Exists(key)` checks for duplicates. `Result(key)` retrieves cached responses. Pairs with `RetryProvider` for safe retries in distributed systems. Provider-agnostic (in-memory, Redis, database). No-ops (always new) when unregistered.
-
-### Feature Flags (featureflag.go)
-
-`FeatureFlagProvider` — `IsEnabled(ctx, flag, default)` for boolean flags and kill switches. `GetVariant(ctx, flag, default)` for multivariate A/B testing. Provider-agnostic (config file, LaunchDarkly, database, or future service). Falls back to `defaultValue` when unregistered.
-
-### Serialization (serialization.go)
-
-`SerializationProvider` — `Marshal(contentType, v)` and `Unmarshal(contentType, data, v)` with content-type negotiation. `SupportedTypes()` for format discovery. Provider-agnostic: modules produce/consume JSON, protobuf, msgpack without knowing the wire format. Modules handle serialization themselves when unregistered.
-
-### Encryption (encryption.go)
-
-`EncryptionProvider` — envelope encryption with `Encrypt(plaintext)` producing self-describing ciphertext. `Decrypt(ciphertext)` reads key metadata to select the correct key post-rotation. `RotateKey()` for key rotation without re-encrypting existing data. Provider-agnostic (AES-GCM, AWS KMS, GCP KMS, Vault transit). Modules handle encryption themselves when unregistered.
-
-### Coordination (distributedlock.go)
-
-`DistributedLockProvider` — standalone distributed locking decoupled from `CacheProvider.Lock`. `Acquire(key, ttl)` returns `DistributedLockHandle` with `Unlock()` and `Renew(ttl)`. Non-blocking — returns `ErrLockHeld` if key is taken; compose with `RetryProvider` for blocking. Provider-agnostic (Redis, etcd, Consul, Postgres advisory locks).
-
-### Security (dataredaction.go)
-
-`DataRedactionProvider` — `Redact(data, rules)` returns a new map with sensitive values replaced by redacted placeholders. Call before logging or audit to prevent PII leakage. Rules are provider-specific (field-name matching, regex, path expressions, category tags). Provider-agnostic (regex engine, field allowlist, external DLP service). No-op when unregistered.
-
-### Events (eventstore.go)
-
-`EventStore` — durable append-only event log for event sourcing. `Append(stream, events)` writes atomically with sequence numbers. `Read(stream, fromSeq, limit)` for historical replay. `Subscribe(stream, fromSeq)` for live tailing. `Streams()` for discovery. Distinct from `EventBus` (pub/sub) — EventStore is for state reconstruction via replay. Provider-agnostic (PostgreSQL, Kafka, NATS JetStream, in-memory).
+```go
+type ModuleMeshClient interface {
+    Call(ctx context.Context, targetModule, method string, payload []byte) ([]byte, error)
+    RegisterHandler(moduleID string, handler MeshHandler)
+}
+```
 
 ---
 
-## Domain Contracts (in contract repos)
+## Auto-Detected Services
 
-| Repo | Key Types |
-|------|-----------|
-| `contracts-media` | `MediaType`, `MediaObject`, `MediaFilter`, `MediaLibrary` |
+These are discovered automatically by the platform at startup. A module implements the interface, and core wires it in.
+
+### AuthProvider — User Authentication
+
+```go
+type AuthProvider interface {
+    Authenticate(ctx context.Context, credentials Credentials) (Session, error)
+    Validate(ctx context.Context, token string) (Session, error)
+    Revoke(ctx context.Context, token string) error
+}
+```
+
+### Authorizer — Permission Checks
+
+```go
+type Authorizer interface {
+    Can(ctx context.Context, session Session, action string, resource string) (bool, error)
+}
+```
+
+### RateLimiterProvider — API Throttling
+
+```go
+type RateLimiterProvider interface {
+    Allow(ctx context.Context, key string) bool
+    Enabled() bool
+}
+```
+
+### HealthMonitor — Health Checks
+
+```go
+type HealthMonitor interface {
+    StartMonitoring(ctx context.Context, reg Registry, bus EventBus) error
+    Stop(ctx context.Context) error
+}
+```
+
+### CallPolicyProvider — Inter-Module Access Control
+
+**What it does:** Determines whether module A is allowed to call module B. The mesh client enforces this before dispatching calls. If no provider is registered, all calls are allowed (open mode).
+
+```go
+type CallPolicyProvider interface {
+    AllowCall(ctx context.Context, callerModuleID, targetModuleID, method string) (bool, error)
+}
+```
+
+**Setting caller identity on outgoing calls:**
+
+```go
+ctx = contracts.WithCallerID(ctx, "my-module")
+result, err := fabric.Mesh.Call(ctx, "target-module", "Method", payload)
+```
+
+---
+
+## Runtime Discovery Services
+
+These services are discovered by modules at runtime via `FindByCapability()`. If none is registered, the service is simply unavailable — modules degrade gracefully.
+
+### SecretsProvider — API Keys and Passwords
+
+**Capability:** `"secrets"`
+
+```go
+type SecretsProvider interface {
+    Get(ctx context.Context, key string) (string, error)
+    Set(ctx context.Context, key, value string) error
+    Delete(ctx context.Context, key string) error
+    List(ctx context.Context) ([]string, error)
+}
+```
+
+### DatabaseProvider — Persistent Storage
+
+**Capability:** `"database"`
+
+```go
+type DatabaseProvider interface {
+    Open(ctx context.Context, connString string) error
+    Close(ctx context.Context) error
+    Health(ctx context.Context) error
+    Exec(ctx context.Context, query string, args ...any) (int64, error)
+    Query(ctx context.Context, query string, args ...any) (Rows, error)
+    Transaction(ctx context.Context, fn func(Tx) error) error
+    Migrate(ctx context.Context, migrations []Migration) error
+}
+```
+
+### CacheProvider — Ephemeral State
+
+**Capability:** `"cache"`
+
+```go
+type CacheProvider interface {
+    Get(ctx context.Context, key string) ([]byte, error)
+    Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
+    Delete(ctx context.Context, keys ...string) error
+    Exists(ctx context.Context, key string) (bool, error)
+    Incr(ctx context.Context, key string, delta int64) (int64, error)
+    CompareAndSwap(ctx context.Context, key string, oldValue, newValue []byte) (bool, error)
+    Lock(ctx context.Context, key string, ttl time.Duration) (LockHandle, error)
+    Publish(ctx context.Context, channel string, msg []byte) error
+    Subscribe(ctx context.Context, channel string) (<-chan []byte, error)
+}
+```
+
+### CacheLayer — Storage Read-Through Cache
+
+**Capability:** `"cache.local"`
+
+```go
+type CacheLayer interface {
+    Get(ctx context.Context, key string) ([]byte, bool)
+    Set(ctx context.Context, key string, data []byte) error
+    Invalidate(ctx context.Context, prefix string) error
+}
+```
+
+### MetricsProvider — Counters, Gauges, Histograms
+
+**Capability:** `"metrics"`
+
+```go
+type MetricsProvider interface {
+    Counter(name string, labels map[string]string) Counter
+    Gauge(name string, labels map[string]string) Gauge
+    Histogram(name string, labels map[string]string, buckets []float64) Histogram
+}
+```
+
+### TracingProvider — Distributed Request Tracing
+
+**Capability:** `"tracing"`
+
+```go
+type TracingProvider interface {
+    StartSpan(ctx context.Context, name string) (context.Context, Span)
+}
+
+type Span interface {
+    SetAttribute(key string, value string)
+    SetStatus(code SpanStatusCode, description string)
+    End()
+}
+```
+
+### CircuitBreaker — Fail-Fast Protection
+
+**Capability:** `"circuitbreaker"`
+
+```go
+type CircuitBreaker interface {
+    Execute(ctx context.Context, key string, fn func(context.Context) error) error
+    State(key string) CircuitState  // Closed, Open, HalfOpen
+}
+```
+
+### ConfigWatcher — Runtime Change Notifications
+
+**Capability:** `"config.watcher"`
+
+```go
+type ConfigWatcher interface {
+    OnChange(ctx context.Context, capability string, handler func()) (cancel func())
+}
+```
+
+### DeadLetterProvider — Failed Event Storage
+
+**Capability:** `"deadletter"`
+
+```go
+type DeadLetterProvider interface {
+    Store(ctx context.Context, event Event, handlerName string, err error) error
+    Replay(ctx context.Context, handlerName string, since time.Time) ([]DeadLetterEntry, error)
+    Discard(ctx context.Context, eventID string) error
+}
+```
+
+### IdentityProvider — Caller Identity Extraction
+
+**Capability:** `"identity"`
+
+```go
+type IdentityProvider interface {
+    ExtractIdentity(ctx context.Context) (*Identity, error)
+}
+
+type Identity struct {
+    ID     string
+    Kind   string
+    Roles  []string
+    Claims map[string]any
+    Extra  map[string]any
+}
+```
+
+### StructuredLogger — Structured Logging
+
+**Capability:** `"logging"`
+
+```go
+type StructuredLogger interface {
+    Debug(ctx context.Context, msg string, fields map[string]any)
+    Info(ctx context.Context, msg string, fields map[string]any)
+    Warn(ctx context.Context, msg string, fields map[string]any)
+    Error(ctx context.Context, msg string, fields map[string]any)
+    Level() LogLevel
+}
+```
+
+### RetryProvider — Retry with Backoff
+
+**Capability:** `"retry"`
+
+```go
+type RetryProvider interface {
+    Execute(ctx context.Context, policy RetryPolicy, fn func(context.Context) error) error
+}
+
+type RetryPolicy struct {
+    MaxAttempts   int
+    InitialDelay  time.Duration
+    MaxDelay      time.Duration
+    BackoffFactor float64
+    Jitter        bool
+    Extra         map[string]any
+}
+```
+
+### IdempotencyProvider — Duplicate Prevention
+
+**Capability:** `"idempotency"`
+
+```go
+type IdempotencyProvider interface {
+    Store(ctx context.Context, key string, result []byte, ttl time.Duration) (bool, error)
+    Exists(ctx context.Context, key string) (bool, error)
+    Result(ctx context.Context, key string) ([]byte, error)
+}
+```
+
+### FeatureFlagProvider — Gradual Rollouts
+
+**Capability:** `"feature.flags"`
+
+```go
+type FeatureFlagProvider interface {
+    IsEnabled(ctx context.Context, flag string, defaultValue bool) bool
+    GetVariant(ctx context.Context, flag string, defaultValue string) string
+}
+```
+
+### SerializationProvider — Content-Type Negotiation
+
+**Capability:** `"serialization"`
+
+```go
+type SerializationProvider interface {
+    Marshal(contentType string, v any) ([]byte, error)
+    Unmarshal(contentType string, data []byte, v any) error
+    SupportedTypes() []string
+}
+```
+
+### EncryptionProvider — Envelope Encryption
+
+**Capability:** `"encryption"`
+
+```go
+type EncryptionProvider interface {
+    Encrypt(ctx context.Context, plaintext []byte) ([]byte, error)
+    Decrypt(ctx context.Context, ciphertext []byte) ([]byte, error)
+    RotateKey(ctx context.Context) error
+}
+```
+
+### DistributedLockProvider — Coordination
+
+**Capability:** `"distributed.lock"`
+
+```go
+type DistributedLockProvider interface {
+    Acquire(ctx context.Context, key string, ttl time.Duration) (DistributedLockHandle, error)
+}
+
+type DistributedLockHandle interface {
+    Unlock(ctx context.Context) error
+    Renew(ctx context.Context, ttl time.Duration) error
+}
+```
+
+### DataRedactionProvider — PII Stripping
+
+**Capability:** `"data.redaction"`
+
+```go
+type DataRedactionProvider interface {
+    Redact(ctx context.Context, data map[string]any, rules []string) (map[string]any, error)
+}
+```
+
+### EventStore — Append-Only Event Log
+
+**Capability:** `"event.store"`
+
+```go
+type EventStore interface {
+    Append(ctx context.Context, stream string, events []Event) (firstSequence int64, err error)
+    Read(ctx context.Context, stream string, fromSequence int64, limit int) ([]EventStoreEntry, error)
+    Subscribe(ctx context.Context, stream string, fromSequence int64) (<-chan EventStoreEntry, error)
+    Streams(ctx context.Context) ([]string, error)
+}
+```
+
+---
+
+## Storage Capability Interfaces
+
+Storage providers can optionally implement these to advertise features:
+
+```go
+type Streamable interface {
+    Stream(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error)
+}
+
+type Seekable interface {
+    Seek(ctx context.Context, key string, offset int64) (int64, error)
+}
+
+type Watchable interface {
+    Watch(ctx context.Context, prefix string) (<-chan StorageEvent, error)
+}
+
+type AtomicMovable interface {
+    AtomicMove(ctx context.Context, src, dst string) error
+}
+
+type Hardlinkable interface {
+    Hardlink(ctx context.Context, src, dst string) error
+}
+
+type TieredProvider interface {
+    // Tier management for hot/warm/cold storage
+}
+```
+
+---
+
+## Other Fabric Contracts
+
+### Scheduler — Task Scheduling
+
+```go
+type Scheduler interface {
+    Schedule(ctx context.Context, task SchedulerTask) (string, error)
+    Cancel(ctx context.Context, taskID string) error
+    Status(ctx context.Context, taskID string) (SchedulerTaskStatus, error)
+}
+```
+
+### BackupProvider — Backup and Restore
+
+```go
+type BackupProvider interface {
+    CreateBackup(ctx context.Context) (BackupInfo, error)
+    Restore(ctx context.Context, backupID string) error
+    ListBackups(ctx context.Context) ([]BackupInfo, error)
+    DeleteBackup(ctx context.Context, backupID string) error
+}
+
+type Backupable interface {
+    ExportState(ctx context.Context) ([]byte, error)
+    ImportState(ctx context.Context, data []byte) error
+}
+```
+
+### SettingsProvider — Module Configuration UI
+
+```go
+type SettingsProvider interface {
+    Settings() []SettingDef
+}
+```
+
+### Executor — Worker Task Handler
+
+```go
+type Executor interface {
+    CanHandle(taskType string) bool
+    Execute(ctx context.Context, task WorkerTask) (result []byte, err error)
+}
+```
+
+---
+
+## Domain Contracts
+
+Domain contracts live in separate versioned repos under `github.com/Muxcore-Media/contracts-*`. Core imports none of them. These define media-specific types:
+
+| Repo | What It Defines |
+|------|----------------|
+| `contracts-media` | `MediaObject`, `MediaLibrary`, `MediaFilter`, `MediaType` |
 | `contracts-downloader` | `DownloadTask`, `Downloader`, `DownloadRouter` |
-| `contracts-playback` | `PlaybackSession`, `Playback`, `StreamSource`, `StreamOptions` |
-| `contracts-indexer` | `IndexerResult`, `SearchQuery`, `Indexer`, `IndexerAggregator` |
-| `contracts-transcoder` | `TranscodeProfile` (with `Extra`), `TranscodeJob`, `Transcoder` |
+| `contracts-playback` | `PlaybackSession`, `Playback`, `StreamSource` |
+| `contracts-indexer` | `IndexerResult`, `SearchQuery`, `Indexer` |
+| `contracts-transcoder` | `TranscodeProfile`, `TranscodeJob`, `Transcoder` |
 | `contracts-workflow` | `WorkflowDefinition`, `WorkflowEngine` |
 | `contracts-metadata` | `MetadataResult`, `MetadataProvider` |
 | `contracts-artwork` | `ArtworkCandidate`, `ArtworkProvider` |
@@ -186,26 +571,9 @@ Core defines only infrastructure events: module-lifecycle (`module.registered`, 
 | `contracts-tag` | `Tag`, `TagProvider` |
 | `contracts-filewatcher` | `FileEvent`, `FileWatcher` |
 
-### Using a Domain Contract
+---
 
-```go
-import (
-    "github.com/Muxcore-Media/core/pkg/contracts"
-    dl "github.com/Muxcore-Media/contracts-downloader"
-)
+## Next Steps
 
-entries := reg.FindByKind("downloader")
-for _, e := range entries {
-    if d, ok := e.Module.(dl.Downloader); ok {
-        d.Add(ctx, dl.DownloadTask{
-            MagnetURI: "magnet:?...",
-            Extra: map[string]any{"priority": "high"},
-        })
-    }
-}
-```
-
-- Core provides `reg.FindByKind()` and `ModuleEntry.Module` for type assertion
-- Domain types (`dl.Downloader`, `dl.DownloadTask`) from the contract repo
-- `Extra` carries module-specific context
-- Core never imports `contracts-downloader`
+- [Writing Modules](Writing-Modules) — how to use these contracts in practice
+- [Module System](Module-System) — discovery and lifecycle patterns
