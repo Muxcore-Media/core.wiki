@@ -1,14 +1,17 @@
 # MuxCore Wiki
 
 - [Home](Home)
+- [Getting Started](Getting-Started)
+- [Philosophy](Philosophy)
 - [Architecture](Architecture)
 - [Module System](Module-System)
+- [Writing Modules](Writing-Modules)
 - [Module Types](Module-Types)
+- [Contracts](Contracts)
 - [Storage Abstraction](Storage-Abstraction)
 - [Event System](Event-System)
 - [Workflow Engine](Workflow-Engine)
 - [Security Model](Security-Model)
-- [Contracts](Contracts)
 - [Marketplace](Marketplace)
 - [Deployment](Deployment)
 - [Roadmap](Roadmap)

@@ -3,141 +3,79 @@
 ## High-Level Architecture
 
 ```
-                ┌────────────────────┐
-                │  Core Admin UI    │
-                │ (HTMX + Go tmpl)  │
-                └─────────┬──────────┘
-                          │
-                ┌─────────▼──────────┐
-                │  Module UIs        │
-                │ (SvelteKit / any)  │
-                └─────────┬──────────┘
-                          │
-                ┌─────────▼──────────┐
-                │    API Gateway     │
-                │  (REST + OpenAPI)  │
-                └───────┬────────────┘
-                        │
-         ┌──────────────┼──────────────┐
-         │              │              │
- ┌───────▼──────┐ ┌─────▼─────┐ ┌──────▼──────┐
- │ Event Bus    │ │ Scheduler │ │ Service Reg │
- │ (in-memory)  │ │ (module)  │ │             │
- └───────┬──────┘ └─────┬─────┘ └──────┬──────┘
-         │              │              │
-         └──────┬───────┴───────┬──────┘
-                │               │
-     ┌──────────▼─────────────────────────┐
-     │ Modules (all capabilities)        │
-     │                                   │
-     │ Downloaders    Transcoding        │
-     │ Indexers       Media Analysis     │
-     │ Metadata       File Ops           │
-     │ Sup.Content    ML Tasks           │
-     │ Notifications  Replication        │
-     │ Media Server   Worker Pool        │
-     │ Storage                           │
-     └───────────────────────────────────┘
+                +--------------------+
+                |  Core Admin UI    |
+                | (HTMX + Go tmpl)  |
+                +---------+----------+
+                          |
+                +---------v----------+
+                |  Module UIs        |
+                | (SvelteKit / any)  |
+                +---------+----------+
+                          |
+                +---------v----------+
+                |    API Gateway     |
+                |  (REST + OpenAPI)  |
+                +-------+------------+
+                        |
+         +--------------+--------------+
+         |              |              |
+ +-------v------+ +----v-----+ +------v------+
+ | Event Bus    | |Scheduler | | Registry    |
+ | (in-memory)  | |(contract)| |(ServiceReg) |
+ +-------+------+ +----+-----+ +------+------+
+         |              |              |
+         +------+-------+------+------+
+                |              |
+     +----------v--------------------------+
+     | Modules (all capabilities)         |
+     | Zero domain code in core           |
+     +------------------------------------+
 ```
 
 ## Core Services
 
-### API Gateway
-- External: REST + OpenAPI 3.1
-- Internal mesh: gRPC + protobuf (proto contracts defined in `proto/`; mesh server/client planned for a future phase)
-- Handles auth, rate limiting, routing
-- Composes UI panels from registered modules
-
-### Cluster Membership
-- Not built into core — provided by a cluster module implementing `contracts.Cluster`
-- Gossip-based membership available as a module (`cluster-gossip`) with leader election and failure detection
-- Core discovers the cluster module from the registry at bootstrap; single-node deployments run without one
-- Modules receive the cluster via `ModuleDeps.Cluster` — nil when running standalone
-
 ### Event Bus
 - Core provides an in-memory pub/sub bus for bootstrapping and single-node
 - NATS available as a module (`eventbus-nats`) for distributed messaging
-- Pub/sub for loose coupling, request/reply for synchronous queries
-
-### Scheduler
-- Cron-based scheduling provided by the `scheduler-cron` module
-- Publishes `scheduler.task.execute` events on the bus
-- Replaceable — swap in a distributed scheduler module without touching core
+- Core defines only module-lifecycle and cluster-lifecycle event types
+- Domain event types (`download.completed`, `playback.started`, etc.) are defined in contract repos
 
 ### Service Registry
-- Module registration and discovery
-- Health checking
-- Capability advertisement
-- Version tracking
-
-### Auth Gateway
-- Validates sessions and enforces RBAC based on session roles/permissions
-- Actual authentication is delegated to **auth modules** (Plex, OAuth/OIDC, LDAP, local accounts)
-- Multiple auth modules can be active simultaneously — users sign in via any configured provider
-- Per-module permissions, API token management, audit logging
+- `FindByKind(kind string)` for broad discovery — kind strings are conventions, not enums
+- `FindByCapability(cap string)` for fine-grained service discovery
+- Zero interface validation — compatibility checked by consumers and marketplace
 
 ### Storage Orchestrator
 - Abstracts all storage behind object IDs
-- Capability-based provider negotiation
+- Capability-based provider negotiation (Streamable, Seekable, Watchable, AtomicMovable, Hardlinkable, TieredProvider)
 - Multi-provider routing via policies
-- Cache layer management
+- Cache layer discovered via `FindByCapability("cache.local")`
 
-### Workflow Engine
-- Defines and executes multi-step pipelines
-- Retry with backoff
-- Idempotency guarantees
-- Compensation on failure
+### Cluster Membership
+- Provided by a cluster module implementing `contracts.Cluster`
+- Gossip-based module (`cluster-gossip`) available
+- Single-node deployments run without one (`ModuleDeps.Cluster` is nil)
 
-### Module Registry
-- Module lifecycle management (load, init, start, stop)
-- Dependency resolution
-- Version compatibility checking
-- Process isolation (external modules)
-- **Multi-kind registration** — a single module can register under multiple `ModuleKind` values (e.g., Jellyfin as both `playback` AND `provider` AND `auth`). The registry indexes by all declared kinds.
-- **Capability-based discovery** — `FindByCapability(cap string)` complements `FindByKind(kind)`, enabling fine-grained service discovery (e.g., "find all modules that provide supplementary content")
+### Module Lifecycle
+- Register -> Init -> Start -> Running -> Stopping -> Stopped
+- Multi-kind registration — modules can declare multiple kind strings
+- Core performs NO interface validation
 
 ## Internal Communication
 
-All internal communication goes through the event bus or gRPC:
-
-```
-Module A  ──(NATS pub)──>  Event Bus  ──(NATS sub)──>  Module B
-Module A  ──(gRPC)─────>  Module B (request/reply)
-Module A  ──(NATS req)──>  Event Bus  ──(NATS rep)──>  Module A
-```
-
-**Modules never call each other directly.** This ensures:
-- Crash isolation — one module failure doesn't cascade
-- Independent updates — modules can be upgraded separately
-- Language agnosticism — future modules can be in any language
-- Testability — modules can be mocked via event replay
+All internal communication goes through the event bus or gRPC mesh. Modules never call each other directly.
 
 ## Design Decisions
 
-### Compile-Time Modules vs External Services
+### Fabric-Only Core
+Core defines only infrastructure contracts. Domain contracts live in versioned module repos (`github.com/Muxcore-Media/contracts-*`). Core never changes for a new media paradigm.
 
-**Decision: Compile-time modules for MVP, external services planned for later phases**
-
-| Approach | Pros | Cons |
-|----------|------|------|
-| **Compile-time (chosen for MVP)** | No network overhead, simple deployment, single binary option | Must recompile to add modules, all Go |
-| External services (planned) | Language agnostic, crash isolation, independent updates, HA-friendly | More complexity, network overhead |
-
-Modules are compiled into the core binary via blank imports + build tags. The `-tags default` preset bundles essential modules. Future phases will support external modules over gRPC/NATS.
-
-### Event-Driven vs Direct RPC
-
-**Decision: Event-driven with request/reply for queries**
-
-- Events for state changes: `download.completed`, `media.requested`
-- Request/reply for queries: "what's the status of download X?"
-- Events are the primary integration pattern
+### Event-Driven with Request/Reply
+Events for state changes (types defined in contract repos). Request/reply for queries. Events are the primary integration pattern.
 
 ### Capability-Based Interfaces
+Small interfaces (Streamable, Seekable, Watchable) rather than monolithic ones. Modules detect capabilities at runtime.
 
-**Decision: Small interfaces, not giant monolithic ones**
-
-Instead of one giant `StorageProvider` interface, use capability interfaces:
-- `Streamable`, `Seekable`, `Watchable`, `AtomicMovable`, `Hardlinkable`
-
-Modules detect capabilities at runtime and adapt.
+### Services via Discovery
+Modules discover `SecretsProvider`, `DatabaseProvider`, `CacheLayer`, etc. via `Registry.FindByCapability()`. Nothing domain-specific is pre-wired in `ModuleDeps`.
