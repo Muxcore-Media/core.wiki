@@ -90,7 +90,7 @@ steps:
 ### Starting a Tapestry
 
 ```go
-engine, _ := fabric.Registry.FindByCapability("workflow")
+engine, _ := discoveryv1.NewDiscoveryServiceClient(conn).FindByCapability(ctx, &discoveryv1.FindByCapabilityRequest{Capability: "workflow")
 result, err := engine.Run(ctx, "movie-request", map[string]any{
     "title": "The Terminator",
     "quality": "2160p",

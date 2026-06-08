@@ -11,4 +11,6 @@
 - [Workflow Engine](Workflow-Engine)
 - [Security](Security)
 - [Deployment](Deployment)
+- [Spool and Marketplace](Spool-and-Marketplace)
+- [Spool Security](Spool-Security)
 - [Roadmap](Roadmap)

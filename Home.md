@@ -33,6 +33,18 @@ Threads never talk to each other directly. They send **signals** through the loo
 
 The loom itself never changes when you add a new kind of media. Movies, TV, music, books, audiobooks — they're all just threads woven into the same fabric.
 
+## Quick Start
+
+```bash
+# Install
+go install github.com/Muxcore-Media/core/cmd/muxcored@latest
+
+# Start with the default preset from the official spool
+muxcored --tag default
+```
+
+That starts the loom and loads the official default modules from the [MuxCore spool](https://github.com/Muxcore-Media/spool). [See Getting Started](Getting-Started) for Docker, configuration, custom spools, and security.
+
 ## Quick Navigation
 
 | New to MuxCore? | Building something? | Running it? |
@@ -41,12 +53,6 @@ The loom itself never changes when you add a new kind of media. Movies, TV, musi
 | [Events & Storage](Event-System) — how communication works | [Writing Modules](Writing-Modules) — build your own module | [Deployment](Deployment) — single node to cluster |
 | | [Contracts Reference](Contracts) — every interface in detail | [Security](Security) — auth, TLS, permissions |
 | | [Workflow Engine](Workflow-Engine) — multi-step pipelines | [Roadmap](Roadmap) — what's done and what's next |
-
-## Quick Start
-
-
-
-That starts the loom with no threads — just the platform. You add threads (modules) to do actual work. [See Getting Started](Getting-Started) for Docker, configuration, and your first module.
 
 ---
 

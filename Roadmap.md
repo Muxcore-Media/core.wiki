@@ -87,6 +87,9 @@
 - [x] PostgreSQL database provider (`database-postgres`)
 - [x] Redis cache provider (`cache-redis`)
 
+- [x] WorkflowEngine — multi-step tapestry orchestration (contract defined, May 2026)
+- [x] Gap remediation — Registry.StartupOrder/DependencyGraph, WorkerPool.Reassign/IdempotencyKey, EventBus.SubscribeModule/UnsubscribeAll
+
 ### Modules (In Development)
 - [ ] Native torrent engine (built-in, no qBittorrent dependency)
 - [ ] SABnzbd downloader
@@ -108,6 +111,7 @@
 - [ ] Helm chart
 - [ ] Multi-tenant support
 - [ ] Language-agnostic module SDK (Python, TypeScript, Rust)
+- [x] Contract reconciliation engine (contracts-reconciler)
 - [ ] Module marketplace with runtime install
 - [ ] Module sandboxing (gVisor/Firecracker isolation)
 

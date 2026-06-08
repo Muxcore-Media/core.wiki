@@ -1,6 +1,6 @@
 # Writing Modules
 
-**Build your own module — a thread to weave into the MuxCore fabric.** This guide walks through creating a module from nothing: declaring its role, accepting the platform services, discovering other modules, and communicating through events.
+**Build your own module — a thread to weave into the MuxCore fabric.** This guide walks through creating a sidecar module from nothing: declaring its role, connecting to the gRPC mesh, discovering other modules, and communicating through events.
 
 ---
 
@@ -10,78 +10,206 @@ You need:
 - Go 1.21 or later
 - A GitHub account (to publish the module)
 - Understanding of [Core Concepts](Core-Concepts) and the [Module System](Module-System)
+- A running MuxCore instance (`muxcored`) for testing
 
 ---
 
-## The Simplest Module
+## Module Architecture
 
-A module is a Go package that implements one required interface and registers itself at startup:
+Every module is a **standalone binary** — not compiled into core. Core spawns it as a child process; the module connects to the gRPC mesh and registers at runtime.
 
 ```
 my-module/
-├── go.mod           ← depends on core + any contract repos
-├── module.go        ← your implementation
-└── muxcore.json     ← marketplace metadata
+├── cmd/
+│   └── module/
+│       └── main.go        ← sidecar entry point (gRPC registration, signal handling)
+├── internal/
+│   ├── module.go          ← contracts.Module implementation
+│   └── ...                ← module-specific logic
+├── go.mod                 ← depends on core + contract repos
+├── go.sum
+└── muxcore.json           ← marketplace metadata
 ```
 
-### Step 1: Create the Go Module
+Reference implementation: [downloader-qbittorrent](https://github.com/Muxcore-Media/downloader-qbittorrent).
+
+---
+
+## Step 1: Create the Go Module
 
 ```bash
 mkdir my-module && cd my-module
 go mod init github.com/yourname/my-module
 go get github.com/Muxcore-Media/core
+go get github.com/Muxcore-Media/contracts-downloader  # if building a downloader
 ```
 
-### Step 2: Implement the Module
+---
+
+## Step 2: Implement the Module Interface
+
+Every module implements the `contracts.Module` lifecycle interface:
 
 ```go
-package mymodule
+package internal
 
 import (
     "context"
     "github.com/Muxcore-Media/core/pkg/contracts"
+    dl "github.com/Muxcore-Media/contracts-downloader"
 )
 
-// Register with the platform at startup
-func init() {
-    contracts.Register(func(fabric contracts.Fabric) contracts.Module {
-        return NewModule(fabric.EventBus, fabric.Registry)
-    })
-}
-
 type Module struct {
-    bus contracts.EventBus
-    reg contracts.Registry
+    id       string
+    meshAddr string
+    conn     *grpc.ClientConn
+    // ... module-specific fields
 }
 
-func NewModule(bus contracts.EventBus, reg contracts.Registry) *Module {
-    return &Module{bus: bus, reg: reg}
+func NewModule(moduleID, meshAddr string, conn *grpc.ClientConn) *Module {
+    return &Module{id: moduleID, meshAddr: meshAddr, conn: conn}
 }
 
-// Required: describe this module
 func (m *Module) Info() contracts.ModuleInfo {
     return contracts.ModuleInfo{
-        ID:           "my-module",
-        Name:         "My Module",
+        ID:           "downloader-qbittorrent",
+        Name:         "qBittorrent Downloader",
         Version:      "1.0.0",
-        Roles:        []string{"example"},
-        Description:  "Does something useful",
-        Author:       "Your Name",
-        Capabilities: []string{"example.basic"},
+        Roles:        []string{"downloader"},
+        Description:  "Bridges MuxCore to qBittorrent via its Web API",
+        Author:       "MuxCore",
+        Capabilities: []string{"downloader.torrent", "downloader.qbittorrent"},
         Contracts: []contracts.ContractDeclaration{
-            {Repo: "github.com/Muxcore-Media/core", Version: "v1.0.0", Interface: "Module"},
+            {
+                Repo:      "github.com/Muxcore-Media/contracts-downloader",
+                Version:   "v1.0.0",
+                Interface: "Downloader",
+            },
         },
+        DependsOn: []string{},
     }
 }
 
-// Required: lifecycle methods
-func (m *Module) Init(ctx context.Context) error  { return nil }
-func (m *Module) Start(ctx context.Context) error { return nil }
-func (m *Module) Stop(ctx context.Context) error  { return nil }
-func (m *Module) Health(ctx context.Context) error { return nil }
+func (m *Module) Init(ctx context.Context) error {
+    // Discover services via DiscoveryService gRPC
+    discClient := discoveryv1.NewDiscoveryServiceClient(m.conn)
+    resp, _ := discClient.FindByCapability(ctx, &discoveryv1.FindByCapabilityRequest{
+        Capability: "storage",
+    })
+    if len(resp.Modules) > 0 {
+        // Storage backend found — set up storage client
+    }
+    return nil
+}
+
+func (m *Module) Start(ctx context.Context) error {
+    // Begin operations: start pollers, connect to external services
+    return nil
+}
+
+func (m *Module) Stop(ctx context.Context) error {
+    // Graceful shutdown: stop pollers, close connections
+    return nil
+}
+
+func (m *Module) Health(ctx context.Context) error {
+    // Check connectivity to external dependencies
+    return nil
+}
 ```
 
-### Step 3: Add Marketplace Metadata
+---
+
+## Step 3: Write the Sidecar Entry Point
+
+Create `cmd/module/main.go` — this is the binary that core spawns:
+
+```go
+package main
+
+import (
+    "context"
+    "encoding/json"
+    "flag"
+    "log/slog"
+    "os"
+    "os/signal"
+    "syscall"
+    "time"
+
+    "github.com/yourname/my-module/internal"
+    modulev1 "github.com/Muxcore-Media/core/proto/gen/muxcore/module/v1"
+    "google.golang.org/grpc"
+    "google.golang.org/grpc/credentials/insecure"
+)
+
+func main() {
+    meshAddr := flag.String("muxcore-mesh-addr", "localhost:9090", "gRPC address of the MuxCore mesh")
+    moduleID := flag.String("muxcore-module-id", "my-module", "Module identifier")
+    flag.Parse()
+
+    // Connect to core mesh with retry
+    var conn *grpc.ClientConn
+    var err error
+    for attempt := 0; attempt < 5; attempt++ {
+        conn, err = grpc.NewClient(*meshAddr,
+            grpc.WithTransportCredentials(insecure.NewCredentials()),
+        )
+        if err == nil {
+            break
+        }
+        if attempt < 4 {
+            slog.Warn("mesh connection failed, retrying", "attempt", attempt+1, "error", err)
+            time.Sleep(time.Duration(attempt+1) * time.Second)
+        }
+    }
+    if err != nil {
+        slog.Error("failed to connect to mesh", "error", err)
+        os.Exit(1)
+    }
+    defer conn.Close()
+
+    // Register with core
+    regClient := modulev1.NewModuleRegistrationClient(conn)
+    mod := internal.NewModule(*moduleID, *meshAddr, conn)
+    info := mod.Info()
+    infoJSON, _ := json.Marshal(info)
+
+    resp, err := regClient.Register(context.Background(), &modulev1.RegisterRequest{
+        ModuleId: *moduleID,
+        InfoJson: infoJSON,
+        MeshAddr: *meshAddr,
+    })
+    if err != nil || !resp.Accepted {
+        slog.Error("registration failed", "error", err, "reason", resp.Error)
+        os.Exit(1)
+    }
+
+    // Start the module
+    ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+    defer cancel()
+
+    mod.Init(ctx)
+    mod.Start(ctx)
+
+    <-ctx.Done() // Wait for shutdown signal
+
+    mod.Stop(context.Background())
+    regClient.Unregister(context.Background(), &modulev1.UnregisterRequest{ModuleId: *moduleID})
+}
+```
+
+Every sidecar binary must:
+- Accept `--muxcore-mesh-addr` (default: `localhost:9090`)
+- Accept `--muxcore-module-id` (its identifier)
+- Connect to the gRPC mesh
+- Call `ModuleRegistration.Register()` with JSON-serialized `ModuleInfo`
+- Respond to SIGTERM/SIGINT for graceful shutdown
+- Call `ModuleRegistration.Unregister()` on exit
+
+---
+
+## Step 4: Add Marketplace Metadata
 
 Create `muxcore.json` in the repo root:
 
@@ -91,34 +219,11 @@ Create `muxcore.json` in the repo root:
   "description": "Does something useful",
   "version": "1.0.0",
   "author": "Your Name",
-  "role": "example",
+  "roles": ["example"],
   "capabilities": ["example.basic"],
   "contracts": [
-    {"repo": "github.com/Muxcore-Media/core", "version": "v1.0.0", "interface": "Module"}
+    {"repo": "github.com/Muxcore-Media/contracts-downloader", "version": "v1.0.0", "interface": "Downloader"}
   ]
-}
-```
-
-That's it — a working module. It doesn't do anything yet, but it registers, initializes, starts, and stops cleanly.
-
----
-
-## What the Platform Gives You
-
-Every module receives a `Fabric` struct with eight services. You use what you need:
-
-```go
-func NewModule(fabric contracts.Fabric) *Module {
-    return &Module{
-        bus:     fabric.EventBus,     // send and receive events
-        reg:     fabric.Registry,     // find other modules
-        storage: fabric.Storage,      // store and retrieve files
-        routes:  fabric.Routes,       // register HTTP endpoints
-        mesh:    fabric.Mesh,         // call other modules directly
-        cluster: fabric.Cluster,      // cluster membership (nil if single-node)
-        workers: fabric.WorkerPool,   // schedule distributed tasks
-        audit:   fabric.Audit,        // record security events
-    }
 }
 ```
 
@@ -126,41 +231,29 @@ func NewModule(fabric contracts.Fabric) *Module {
 
 ## Discovering Other Modules
 
-Find modules by role or capability:
+Find modules via the `DiscoveryService` gRPC:
 
 ```go
-// Broad: find all downloaders
-entries := fabric.Registry.FindByRole("downloader")
+disc := discoveryv1.NewDiscoveryServiceClient(conn)
 
-// Specific: find by capability
-entries := fabric.Registry.FindByCapability("secrets")
-
-// Direct: resolve by ID
-entry, err := fabric.Registry.Resolve("downloader-qbittorrent")
-```
-
-Once you have an entry, type-assert to the interface you need:
-
-```go
-import dl "github.com/Muxcore-Media/contracts-downloader"
-
-entries := fabric.Registry.FindByRole("downloader")
-for _, entry := range entries {
-    if d, ok := entry.Module.(dl.Downloader); ok {
-        d.Add(ctx, dl.DownloadTask{
-            MagnetURI: "magnet:?...",
-            Label:     "My Download",
-            Meta: map[string]any{"priority": "high"},
-        })
-    }
+// By role
+resp, _ := disc.FindByRole(ctx, &discoveryv1.FindByRoleRequest{Role: "downloader"})
+for _, mod := range resp.Modules {
+    // mod.Id, mod.Roles, mod.Capabilities
 }
+
+// By capability
+resp, _ := disc.FindByCapability(ctx, &discoveryv1.FindByCapabilityRequest{Capability: "secrets"})
+
+// Direct resolve
+resp, _ := disc.Resolve(ctx, &discoveryv1.ResolveRequest{ModuleId: "downloader-qbittorrent"})
 ```
 
 ---
 
 ## Communicating Through Events
 
-### Publishing an Event
+### Publishing Events
 
 ```go
 import dl "github.com/Muxcore-Media/contracts-downloader"
@@ -170,359 +263,135 @@ payload, _ := json.Marshal(dl.DownloadCompletedPayload{
     Title:      "Movie Title",
 })
 
-fabric.EventBus.Publish(ctx, contracts.Event{
-    Type:    dl.EventDownloadCompleted,
-    Source:  "my-module",
-    Payload: payload,
+events := eventsv1.NewEventServiceClient(conn)
+events.Publish(ctx, &eventsv1.PublishRequest{
+    Event: &eventsv1.Event{
+        Type:    dl.EventDownloadCompleted,
+        Source:  "my-module",
+        Payload: payload,
+    },
 })
 ```
 
-### Subscribing to Events
+Event types and payloads are defined in the domain contract repos. See [Event System](Event-System) for the full event model.
+
+---
+
+## Using Storage
 
 ```go
-fabric.EventBus.Subscribe(ctx, dl.EventDownloadCompleted,
-    func(ctx context.Context, event contracts.Event) error {
-        var payload dl.DownloadCompletedPayload
-        json.Unmarshal(event.Payload, &payload)
-        // React to the download finishing
-        return nil
-    })
+store := storagev1.NewStorageServiceClient(conn)
+
+// Upload (client-streaming)
+stream, _ := store.Put(ctx)
+stream.Send(&storagev1.PutRequest{Key: "path/to/object", TotalSize: size})
+for _, chunk := range chunks {
+    stream.Send(&storagev1.PutRequest{Chunk: chunk})
+}
+resp, _ := stream.CloseAndRecv()
+
+// Download (server-streaming)
+getStream, _ := store.Get(ctx, &storagev1.GetRequest{Key: "path/to/object"})
+for {
+    resp, err := getStream.Recv()
+    if err == io.EOF { break }
+    // process resp.Chunk
+}
+
+// Metadata
+stat, _ := store.Stat(ctx, &storagev1.StatRequest{Key: "path/to/object"})
+caps, _ := store.Capabilities(ctx, &storagev1.CapabilitiesRequest{})
 ```
 
 ---
 
 ## Calling Other Modules Directly
 
-For request/response patterns, use the mesh:
+For request/response patterns, use the `ModuleMesh`:
 
 ```go
-result, err := fabric.Mesh.Call(ctx, "transcoder-ffmpeg", "Status", jsonPayload)
-```
-
-If a `CallPolicyProvider` is registered, the mesh enforces access control. Set your module's identity before calling:
-
-```go
-ctx = contracts.WithCallerID(ctx, "my-module")
-result, err := fabric.Mesh.Call(ctx, "target-module", "Method", payload)
-```
-
----
-
-## Receiving Direct Calls
-
-If other modules need to call yours, register a handler:
-
-```go
-func (m *Module) Start(ctx context.Context) error {
-    m.fabric.Mesh.RegisterHandler("my-module", m)
-    return nil
-}
-
-func (m *Module) HandleCall(ctx context.Context, method string, payload []byte) ([]byte, error) {
-    switch method {
-    case "Status":
-        return json.Marshal(map[string]string{"status": "running"})
-    case "DoSomething":
-        // handle it
-        return json.Marshal(map[string]string{"result": "ok"})
-    default:
-        return nil, fmt.Errorf("unknown method: %s", method)
-    }
-}
+mesh := meshv1.NewModuleMeshClient(conn)
+resp, _ := mesh.Call(ctx, &meshv1.CallRequest{
+    TargetModule: "transcoder-ffmpeg",
+    Method:       "Status",
+    Payload:      jsonPayload,
+})
 ```
 
 ---
 
-## Building a Real Module
-
-Here's how to build modules for common roles. Each requires importing the appropriate domain contract repo.
+## Building Real Modules
 
 ### Downloader Module
 
 ```go
 import dl "github.com/Muxcore-Media/contracts-downloader"
 
-// Implement the Downloader interface
 func (m *Module) Add(ctx context.Context, task dl.DownloadTask) (string, error) {
-    // task.Meta carries module-specific data (magnet URIs, HTTP URLs, etc.)
-    magnet := task.Meta["magnet_uri"].(string)
-    // ... add to download client ...
+    // task.MagnetURI, task.TorrentURL, task.Meta carry download details
+    // Bridge to external download client (qBittorrent, usenet, etc.)
     return downloadID, nil
 }
-
-func (m *Module) Info() contracts.ModuleInfo {
-    return contracts.ModuleInfo{
-        ID:           "downloader-qbittorrent",
-        Name:         "qBittorrent Downloader",
-        Version:      "1.0.0",
-        Roles:        []string{"downloader"},
-        Capabilities: []string{"downloader.torrent"},
-        Contracts: []contracts.ContractDeclaration{
-            {Repo: "github.com/Muxcore-Media/contracts-downloader", Version: "v1.0.0", Interface: "Downloader"},
-        },
-    }
-}
 ```
 
-### Media Manager Module
-
-```go
-import media "github.com/Muxcore-Media/contracts-media"
-
-func (m *Module) List(ctx context.Context, mediaType media.MediaType, filter *media.MediaFilter, offset, limit int) ([]media.MediaObject, error) {
-    // filter.Meta carries media-type-specific filters (artist, album, BPM, etc.)
-    // Return media objects matching the filter
-}
-
-func (m *Module) Info() contracts.ModuleInfo {
-    return contracts.ModuleInfo{
-        ID:           "media-manager-movies",
-        Name:         "Movie Media Manager",
-        Version:      "1.0.0",
-        Roles:        []string{"media_manager"},
-        Capabilities: []string{"media.movie"},
-        Contracts: []contracts.ContractDeclaration{
-            {Repo: "github.com/Muxcore-Media/contracts-media", Version: "v1.0.0", Interface: "MediaLibrary"},
-        },
-    }
-}
-```
+See [downloader-qbittorrent](https://github.com/Muxcore-Media/downloader-qbittorrent) for a complete reference implementation — it bridges MuxCore to qBittorrent's Web API, polls torrent state, emits events, and streams files.
 
 ### Storage Provider Module
 
 ```go
-// Implement StorageProvider (in core contracts)
-func (m *Module) Put(ctx context.Context, key string, data io.Reader, size int64) error { ... }
+func (m *Module) Put(ctx context.Context, key string, data io.Reader, size int64) (int64, error) { ... }
 func (m *Module) Get(ctx context.Context, key string) (io.ReadCloser, error) { ... }
-func (m *Module) Delete(ctx context.Context, key string) error { ... }
-func (m *Module) Move(ctx context.Context, src, dst string) error { ... }
-func (m *Module) Exists(ctx context.Context, key string) (bool, error) { ... }
 func (m *Module) Stat(ctx context.Context, key string) (contracts.ObjectInfo, error) { ... }
-func (m *Module) List(ctx context.Context, prefix string) ([]contracts.ObjectInfo, error) { ... }
 
-// Optional: implement capability interfaces for extra features
-func (m *Module) Stream(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) { ... }
-func (m *Module) AtomicMove(ctx context.Context, src, dst string) error { ... }
+// Optional capability interfaces
 func (m *Module) Hardlink(ctx context.Context, src, dst string) error { ... }
-
-func (m *Module) Info() contracts.ModuleInfo {
-    return contracts.ModuleInfo{
-        ID:           "storage-local",
-        Name:         "Local Filesystem Storage",
-        Version:      "1.0.0",
-        Roles:        []string{"storage"},
-        Capabilities: []string{"storage.local", "storage.posix"},
-    }
-}
 ```
 
----
-
-## Using Infrastructure Services
-
-### Secrets
-
-```go
-entries := fabric.Registry.FindByCapability("secrets")
-if len(entries) > 0 {
-    secrets := entries[0].Module.(contracts.SecretsProvider)
-    apiKey, _ := secrets.Get(ctx, "api_key")
-}
-```
-
-### Tracing
-
-```go
-entries := fabric.Registry.FindByCapability("tracing")
-if len(entries) > 0 {
-    tp := entries[0].Module.(contracts.TracingProvider)
-    ctx, span := tp.StartSpan(ctx, "my-operation")
-    defer span.End()
-    span.SetAttribute("key", "value")
-}
-```
-
-### Circuit Breaker
-
-```go
-entries := fabric.Registry.FindByCapability("circuitbreaker")
-if len(entries) > 0 {
-    cb := entries[0].Module.(contracts.CircuitBreaker)
-    err := cb.Execute(ctx, "upstream-service", func(ctx context.Context) error {
-        _, err := fabric.Mesh.Call(ctx, "target", "Method", payload)
-        return err
-    })
-    if errors.Is(err, contracts.ErrCircuitOpen) {
-        // Circuit is open — handle gracefully
-    }
-}
-```
-
-### Retry
-
-```go
-entries := fabric.Registry.FindByCapability("retry")
-if len(entries) > 0 {
-    rp := entries[0].Module.(contracts.RetryProvider)
-    err := rp.Execute(ctx, contracts.RetryPolicy{
-        MaxAttempts:   5,
-        InitialDelay:  100 * time.Millisecond,
-        BackoffFactor: 2.0,
-        Jitter:        true,
-    }, func(ctx context.Context) error {
-        return callUpstream(ctx)
-    })
-}
-```
-
-### Idempotency
-
-```go
-entries := fabric.Registry.FindByCapability("idempotency")
-if len(entries) > 0 {
-    ip := entries[0].Module.(contracts.IdempotencyProvider)
-    isNew, err := ip.Store(ctx, requestID, result, 24*time.Hour)
-    if !isNew {
-        cached, _ := ip.Result(ctx, requestID)
-        return cached, nil  // Already processed
-    }
-}
-```
-
-### Feature Flags
-
-```go
-entries := fabric.Registry.FindByCapability("feature.flags")
-enabled := false
-if len(entries) > 0 {
-    ff := entries[0].Module.(contracts.FeatureFlagProvider)
-    enabled = ff.IsEnabled(ctx, "new-recommendation-engine", false)
-}
-```
-
-### Encryption
-
-```go
-entries := fabric.Registry.FindByCapability("encryption")
-if len(entries) > 0 {
-    ep := entries[0].Module.(contracts.EncryptionProvider)
-    ciphertext, _ := ep.Encrypt(ctx, sensitiveData)
-    fabric.Storage.Put(ctx, "sensitive/key", ciphertext)
-}
-```
-
-### Distributed Lock
-
-```go
-entries := fabric.Registry.FindByCapability("distributed.lock")
-if len(entries) > 0 {
-    lp := entries[0].Module.(contracts.DistributedLockProvider)
-    handle, err := lp.Acquire(ctx, "migration-leader", 30*time.Second)
-    if errors.Is(err, contracts.ErrLockHeld) {
-        return nil  // Another instance is running
-    }
-    defer handle.Unlock(ctx)
-    // ... critical section ...
-}
-```
-
-### Data Redaction
-
-```go
-entries := fabric.Registry.FindByCapability("data.redaction")
-if len(entries) > 0 {
-    rp := entries[0].Module.(contracts.DataRedactionProvider)
-    safe, _ := rp.Redact(ctx, data, []string{"email", "token"})
-    fabric.Audit.Log(ctx, contracts.AuditEntry{Action: "user.login", Data: safe})
-}
-```
-
-### Structured Logging
-
-```go
-entries := fabric.Registry.FindByCapability("logging")
-if len(entries) > 0 {
-    log := entries[0].Module.(contracts.StructuredLogger)
-    log.Info(ctx, "download started", map[string]any{
-        "task_id": task.ID,
-        "magnet":  task.MagnetURI,
-    })
-}
-```
-
-### Config Watcher
-
-```go
-entries := fabric.Registry.FindByCapability("config.watcher")
-if len(entries) > 0 {
-    cw := entries[0].Module.(contracts.ConfigWatcher)
-    cancel, _ := cw.OnChange(ctx, "secrets", func() {
-        // Re-discover secrets provider
-        entries := fabric.Registry.FindByCapability("secrets")
-        if len(entries) > 0 {
-            secrets = entries[0].Module.(contracts.SecretsProvider)
-        }
-    })
-    defer cancel()
-}
-```
-
-### Dead Letter
-
-```go
-entries := fabric.Registry.FindByCapability("deadletter")
-fabric.EventBus.Subscribe(ctx, "workflow.step.completed", func(ctx context.Context, event contracts.Event) error {
-    if err := processEvent(event); err != nil {
-        if len(entries) > 0 {
-            dl := entries[0].Module.(contracts.DeadLetterProvider)
-            dl.Store(ctx, event, "my-handler", err)
-        }
-        return err
-    }
-    return nil
-})
-```
-
-### Identity
-
-```go
-entries := fabric.Registry.FindByCapability("identity")
-if len(entries) > 0 {
-    idp := entries[0].Module.(contracts.IdentityProvider)
-    who, err := idp.ExtractIdentity(ctx)
-    if err != nil || who == nil {
-        return contracts.ErrUnauthorized
-    }
-    // who.ID, who.Roles, who.Claims available
-}
-```
+A storage module registers with role `"storage"` and announces capabilities like `"hardlinkable"` and `"streamable"`. Other modules discover it via `FindByCapability("storage")` and use the `StorageService` gRPC.
 
 ---
 
 ## Testing Your Module
 
-Use the SDK mock package to test without running a full platform:
+Unit tests mock the external services (HTTP servers, gRPC backends). Integration tests need a running `muxcored` instance.
+
+### Unit Tests (Mock HTTP Server)
 
 ```go
-import "github.com/Muxcore-Media/core/sdk/go/mock"
+func TestMyClient(t *testing.T) {
+    srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        // Return expected API responses
+    }))
+    defer srv.Close()
 
-func TestMyModule(t *testing.T) {
-    deps := mock.NewDeps()  // returns Fabric with mock Bus + Registry
-    mod := NewModule(deps.EventBus, deps.Registry)
-    
-    // Register a mock module for discovery
-    mockMod := &MockDownloader{}
-    deps.Registry.(*mock.Registry).RegisterModule(mockMod)
-    
-    err := mod.Init(context.Background())
-    assert.NoError(t, err)
+    client := NewClient(srv.URL, "user", "pass", 5*time.Second)
+    ctx := context.Background()
+    client.Login(ctx)
+    // ... assertions
 }
 ```
 
-`mock.NewDeps()` gives you:
-- An in-memory event bus (real implementation, safe for tests)
-- A mock registry with `RegisterModule()` for test fixtures
-- A no-op route registrar
+### Integration Tests (Real Core)
+
+```bash
+# Start core in insecure dev mode
+MUXCORE_INSECURE_DISABLE_TLS=true muxcored &
+
+# Build and run module
+go build -o my-module ./cmd/module
+./my-module --muxcore-mesh-addr localhost:9090 --muxcore-module-id my-module
+```
+
+### Docker Integration Testing
+
+```yaml
+# docker-compose.test.yml
+services:
+  qbittorrent:
+    image: linuxserver/qbittorrent:latest
+    ports: ["8083:8080"]
+    volumes: ["./testdata/downloads:/downloads"]
+```
 
 ---
 
@@ -531,13 +400,17 @@ func TestMyModule(t *testing.T) {
 Before publishing:
 
 - [ ] `go.mod` depends on `github.com/Muxcore-Media/core` plus domain contract repos
-- [ ] `contracts.Register()` called in `init()`
+- [ ] Sidecar entry point at `cmd/module/main.go`
+- [ ] Accepts `--muxcore-mesh-addr` and `--muxcore-module-id` flags
+- [ ] Calls `ModuleRegistration.Register()` at startup
+- [ ] Calls `ModuleRegistration.Unregister()` at shutdown
+- [ ] Handles SIGTERM/SIGINT for graceful shutdown
 - [ ] Implements `contracts.Module` (Info, Init, Start, Stop, Health)
 - [ ] Implements domain contracts from appropriate `contracts-*` repos
 - [ ] `Contracts` declared in `Info().Contracts`
 - [ ] `muxcore.json` at repo root with `contracts` and `capabilities`
-- [ ] All external services discovered via `FindByCapability()`, never assumed
-- [ ] Works gracefully when services are unavailable
+- [ ] All external services discovered via `DiscoveryService.FindByCapability()`, never assumed
+- [ ] Works gracefully when services are unavailable (degraded state)
 - [ ] `Meta` used for module-specific data instead of assuming core changes
 
 ---
@@ -546,4 +419,5 @@ Before publishing:
 
 - [Contracts Reference](Contracts) — every interface in detail
 - [Module System](Module-System) — all module types and discovery
-- [Marketplace](Marketplace) — publishing your module
+- [Event System](Event-System) — how modules communicate through events
+- [downloader-qbittorrent](https://github.com/Muxcore-Media/downloader-qbittorrent) — complete reference implementation

@@ -23,7 +23,7 @@ These eight services come pre-wired in the `Fabric` struct. Every module gets th
 
 **What it does:** The phone book of the platform. Modules use it to find other modules.
 
-**How to get it:** `fabric.Registry`
+**How to get it:** Via `DiscoveryService` gRPC
 
 ```go
 type Registry interface {
@@ -39,13 +39,20 @@ type Registry interface {
 
 **What it does:** The central nervous system. Modules publish events; other modules subscribe.
 
-**How to get it:** `fabric.EventBus`
+**How to get it:** Via `EventService` gRPC
 
 ```go
 type EventBus interface {
     Publish(ctx context.Context, event Event) error
     Subscribe(ctx context.Context, eventType string, handler EventHandler) error
     Unsubscribe(ctx context.Context, eventType string, handler EventHandler) error
+    // Request publishes an event and waits for a reply.
+    Request(ctx context.Context, event Event, timeout time.Duration) (Event, error)
+    // SubscribeModule registers a handler tagged with a module identifier
+    // for clean lifecycle management via UnsubscribeAll.
+    SubscribeModule(ctx context.Context, moduleID, eventType string, handler EventHandler) error
+    // UnsubscribeAll removes all subscriptions for a given module ID.
+    UnsubscribeAll(ctx context.Context, moduleID string) error
 }
 ```
 
@@ -53,7 +60,7 @@ type EventBus interface {
 
 **What it does:** Store and retrieve files by ID. Modules never touch filesystem paths.
 
-**How to get it:** `fabric.Storage`
+**How to get it:** Via `StorageService` gRPC
 
 ```go
 type StorageOrchestrator interface {
@@ -74,7 +81,7 @@ type StorageOrchestrator interface {
 
 **What it does:** Let modules register their own HTTP handlers.
 
-**How to get it:** `fabric.Routes`
+**How to get it:** Via core HTTP API server
 
 ```go
 type RouteRegistrar interface {
@@ -87,7 +94,7 @@ type RouteRegistrar interface {
 
 **What it does:** Track which machines are in the cluster, who's the leader. Nil in single-node mode.
 
-**How to get it:** `fabric.Cluster`
+**How to get it:** Via `DiscoveryService` cluster RPCs
 
 ```go
 type Cluster interface {
@@ -107,7 +114,7 @@ type Cluster interface {
 
 **What it does:** Schedule work across multiple machines. Submit a task, it lands on an available worker.
 
-**How to get it:** `fabric.WorkerPool`
+**How to get it:** Via worker pool module (discovered by capability)
 
 ```go
 type WorkerPool interface {
@@ -122,7 +129,7 @@ type WorkerPool interface {
 
 **What it does:** Record who did what, when, from where.
 
-**How to get it:** `fabric.Audit`
+**How to get it:** Via audit module (auto-wired by core)
 
 ```go
 type AuditLogger interface {
@@ -134,9 +141,9 @@ type AuditLogger interface {
 
 ### ModuleMeshClient — Direct Module Calls
 
-**What it does:** Call another module directly for request/response patterns. Local calls are in-process; remote calls go over gRPC.
+**What it does:** Call another module directly for request/response patterns. All calls route through the gRPC mesh.
 
-**How to get it:** `fabric.Mesh`
+**How to get it:** Via `ModuleMesh` gRPC
 
 ```go
 type ModuleMeshClient interface {
@@ -147,9 +154,9 @@ type ModuleMeshClient interface {
 
 ---
 
-## Auto-Detected Services
+## Discoverable Infrastructure Services
 
-These are discovered automatically by the platform at startup. A module implements the interface, and core wires it in.
+These services are provided by optional infrastructure modules. Other modules discover them at runtime via .
 
 ### AuthProvider — User Authentication
 
@@ -201,7 +208,7 @@ type CallPolicyProvider interface {
 
 ```go
 ctx = contracts.WithCallerID(ctx, "my-module")
-result, err := fabric.Mesh.Call(ctx, "target-module", "Method", payload)
+result, err := meshv1.NewModuleMeshClient(conn).Call(ctx, &meshv1.CallRequest{TargetModule:  "target-module", "Method", payload)
 ```
 
 ---
@@ -468,6 +475,85 @@ type EventStore interface {
 
 ---
 
+
+
+## gRPC Services (Sidecar Module Access)
+
+These gRPC services are exposed on the mesh address. Sidecar modules use them to access core services. Compiled-in modules use the Fabric equivalents directly.
+
+### StorageService
+
+| RPC | Purpose |
+|-----|---------|
+| `Put(stream PutRequest) returns PutResponse` | Client-streams an object into storage |
+| `Get(GetRequest) returns stream GetResponse` | Server-streams an object from storage (supports byte ranges) |
+| `Delete(DeleteRequest) returns DeleteResponse` | Removes an object |
+| `Stat(StatRequest) returns StatResponse` | Object metadata (size, type, modification time) |
+| `List(ListRequest) returns ListResponse` | Objects matching a key prefix |
+| `Capabilities(CapabilitiesRequest) returns CapabilitiesResponse` | Which optional interfaces the backend supports (hardlinkable, streamable, etc.) |
+
+**Proto:** `muxcore/storage/v1/storage.proto`
+
+### DiscoveryService (Registry Queries)
+
+Extended with module discovery RPCs for sidecar modules:
+
+| RPC | Purpose |
+|-----|---------|
+| `FindByCapability(FindByCapabilityRequest) returns FindByCapabilityResponse` | Find modules by capability string |
+| `FindByRole(FindByRoleRequest) returns FindByRoleResponse` | Find modules by role string |
+| `Resolve(ResolveRequest) returns ResolveResponse` | Get a single module's info by ID |
+
+Plus cluster membership RPCs: `Join`, `Leave`, `Heartbeat`, `Members`, `Watch`.
+
+**Proto:** `muxcore/discovery/v1/discovery.proto`
+
+### EventService
+
+| RPC | Purpose |
+|-----|---------|
+| `Publish(PublishRequest) returns PublishResponse` | Send an event to all subscribers |
+| `Subscribe(SubscribeRequest) returns stream Event` | Receive events matching types |
+| `Request(RequestEvent) returns Event` | Request/reply event pattern |
+
+**Proto:** `muxcore/events/v1/events.proto`
+
+### ModuleMesh
+
+| RPC | Purpose |
+|-----|---------|
+| `Call(CallRequest) returns CallResponse` | Unary call to a specific module |
+| `StreamCall(stream CallRequest) returns stream CallResponse` | Bidirectional streaming calls |
+
+**Proto:** `muxcore/mesh/v1/module.proto`
+
+### ModuleRegistration
+
+| RPC | Purpose |
+|-----|---------|
+| `Register(RegisterRequest) returns RegisterResponse` | Register a sidecar module (returns `mesh_addr`) |
+| `Unregister(UnregisterRequest) returns UnregisterResponse` | Unregister at shutdown |
+
+**Proto:** `muxcore/module/v1/registration.proto`
+
+### Service Discovery Flow
+
+```
+Sidecar Module                      Core gRPC (mesh_addr)
+     │                                       │
+     │── Register(info_json) ───────────────►│  ModuleRegistration
+     │◄─ RegisterResponse{mesh_addr} ────────│
+     │                                       │
+     │── FindByCapability("storage") ───────►│  DiscoveryService
+     │◄─ [{id, capabilities, roles}...] ─────│
+     │                                       │
+     │── Put(key, chunks) ──────────────────►│  StorageService
+     │◄─ PutResponse{key, size} ────────────│
+     │                                       │
+     │── Publish(event) ────────────────────►│  EventService
+     │◄─ PublishResponse{} ─────────────────│
+```
+
 ## Storage Capability Interfaces
 
 Storage providers can optionally implement these to advertise features:
@@ -547,6 +633,45 @@ type Executor interface {
 
 ---
 
+
+### WorkflowEngine
+
+**File:** 
+
+Multi-step tapestry orchestration. Discovered via .
+
+| Method | Description |
+|--------|-------------|
+|  | Store a tapestry template |
+|  | Remove a tapestry template |
+|  | Retrieve a tapestry template |
+|  | List all registered tapestries |
+|  | Start a tapestry execution |
+|  | Check tapestry progress |
+|  | Stop a running tapestry |
+|  | Suspend at next step boundary |
+|  | Continue a paused tapestry |
+|  | Query tapestry history |
+
+**Types:** , , , , 
+
+**Event types:** , , ,
+, , ,
+, , 
+
+**Step-to-step data passing:**  + 
+
+**DAG support:**  enables parallel converging steps.
+
+**New contract methods added May 2026 (non-breaking core interface extensions):**
+
+-  — topologically sorted module IDs respecting 
+-  — reverse dependents for impact analysis
+-  — task migration after node failure
+-  — exactly-once guard with 
+-  — tagged subscription
+-  — bulk handler removal
+
 ## Domain Contracts
 
 Domain contracts live in separate versioned repos under `github.com/Muxcore-Media/contracts-*`. Core imports none of them. These define media-specific types:
@@ -572,6 +697,69 @@ Domain contracts live in separate versioned repos under `github.com/Muxcore-Medi
 | `contracts-filewatcher` | `FileEvent`, `FileWatcher` |
 
 ---
+
+## Third-Party Contracts
+
+Domain contract interfaces are patterns, not org-bound dependencies. A module that defines its own `MediaLibrary` interface in `github.com/some-dev/contracts-media` is weaving the same pattern — but Go's nominal type system treats it as a different type.
+
+### Structural Compatibility
+
+Two interfaces are structurally compatible if they have:
+
+- The same exported method names
+- The same parameter types in the same order
+- The same return types in the same order
+
+Package paths, comments, and embedded interfaces are **not** compared. Only the method signatures matter.
+
+### Contract Reconciliation
+
+When the spool marketplace imports a module that uses non-canonical contract repos, it runs the `contracts-reconciler` engine:
+
+1. Parses both the third-party and canonical contract repos' Go source via AST
+2. Extracts the named interface and compares method signatures structurally
+3. If they match, generates a `go.mod replace` directive normalizing the import to the canonical path
+4. If they differ, rejects the import with a detailed mismatch report
+
+This preserves interface compatibility while honoring the MuxCore philosophy that contracts are patterns, not org-bound dependencies.
+
+### Type Aliases (Recommended)
+
+The simplest approach for third-party contract repos is to use Go type aliases:
+
+```go
+package media
+
+import "github.com/Muxcore-Media/contracts-media"
+
+// Type alias — this IS the canonical type. No reconciliation needed.
+type MediaLibrary = media.MediaLibrary
+type MediaObject   = media.MediaObject
+type MediaFilter   = media.MediaFilter
+type MediaType     = media.MediaType
+```
+
+Modules importing from this repo get the canonical types directly. The Go compiler treats them as identical. No reconciliation step is needed.
+
+### Declaring Contracts
+
+Third-party modules declare their contract usage in `muxcore.json`:
+
+```json
+{
+  "contracts": [
+    {
+      "repo": "github.com/my-org/contracts-downloader",
+      "version": "v2.0.0",
+      "interface": "Downloader"
+    }
+  ]
+}
+```
+
+This tells the spool marketplace which interfaces to reconcile. Modules that use type aliases or import canonical repos directly don't need this declaration.
+
+See [Spool and Marketplace](Spool-and-Marketplace) for the full import and reconciliation flow.
 
 ## Next Steps
 

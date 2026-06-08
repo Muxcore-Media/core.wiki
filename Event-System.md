@@ -60,7 +60,8 @@ payload, _ := json.Marshal(map[string]string{
     "title":       "Movie Title",
 })
 
-fabric.EventBus.Publish(ctx, contracts.Event{
+eventsv1.NewEventServiceClient(conn).Publish(ctx, &eventsv1.PublishRequest{
+    Event: contracts.Event{
     Type:    "download.completed",
     Source:  "downloader-qbittorrent",
     Payload: payload,
@@ -80,7 +81,8 @@ payload, _ := json.Marshal(dl.DownloadCompletedPayload{
     FileSize:   size,
 })
 
-fabric.EventBus.Publish(ctx, contracts.Event{
+eventsv1.NewEventServiceClient(conn).Publish(ctx, &eventsv1.PublishRequest{
+    Event: contracts.Event{
     Type:    dl.EventDownloadCompleted,  // "download.completed"
     Source:  "downloader-qbittorrent",
     Payload: payload,
@@ -94,7 +96,7 @@ fabric.EventBus.Publish(ctx, contracts.Event{
 ```go
 import dl "github.com/Muxcore-Media/contracts-downloader"
 
-fabric.EventBus.Subscribe(ctx, dl.EventDownloadCompleted,
+eventsv1.NewEventServiceClient(conn).Subscribe(ctx, &eventsv1.SubscribeRequest{EventType:  dl.EventDownloadCompleted,
     func(ctx context.Context, event contracts.Event) error {
         var payload dl.DownloadCompletedPayload
         if err := json.Unmarshal(event.Payload, &payload); err != nil {
@@ -229,7 +231,7 @@ service ModuleMesh {
 }
 ```
 
-Local calls (same machine) are dispatched in-process with zero network overhead. Remote calls go over gRPC. Modules don't need to know which case applies — the mesh handles routing transparently.
+All module-to-module calls route through the gRPC mesh. The mesh handles routing transparently.
 
 ### Call Policy
 
@@ -237,7 +239,7 @@ When a `CallPolicyProvider` is registered, the mesh client enforces access contr
 
 ```go
 ctx = contracts.WithCallerID(ctx, "my-module")
-result, err := fabric.Mesh.Call(ctx, "target-module", "Method", payload)
+result, err := meshv1.NewModuleMeshClient(conn).Call(ctx, &meshv1.CallRequest{TargetModule:  "target-module", "Method", payload)
 ```
 
 The call policy provider checks: "is `my-module` allowed to call `Method` on `target-module`?" If no policy provider is registered, all calls are allowed.
@@ -277,8 +279,8 @@ bus.Subscribe(ctx, "download.completed", handler)
 Critical event handlers can use a Dead Letter provider to prevent silent data loss:
 
 ```go
-dl, _ := fabric.Registry.FindByCapability("deadletter")
-fabric.EventBus.Subscribe(ctx, "workflow.step.completed", func(ctx context.Context, event contracts.Event) error {
+dl, _ := discoveryv1.NewDiscoveryServiceClient(conn).FindByCapability(ctx, &discoveryv1.FindByCapabilityRequest{Capability: "deadletter")
+eventsv1.NewEventServiceClient(conn).Subscribe(ctx, &eventsv1.SubscribeRequest{EventType:  "workflow.step.completed", func(ctx context.Context, event contracts.Event) error {
     if err := processEvent(event); err != nil {
         if len(dl) > 0 {
             dl[0].Module.(contracts.DeadLetterProvider).Store(ctx, event, "my-handler", err)
@@ -298,7 +300,7 @@ Failed events can be inspected, replayed, or discarded later.
 For modules that need event sourcing — rebuilding state by replaying all past events — MuxCore provides an `EventStore` contract:
 
 ```go
-store, _ := fabric.Registry.FindByCapability("event.store")
+store, _ := discoveryv1.NewDiscoveryServiceClient(conn).FindByCapability(ctx, &discoveryv1.FindByCapabilityRequest{Capability: "event.store")
 // Append events atomically
 seq, _ := store.Append(ctx, "user-abc123", events)
 // Rebuild state by replaying from the beginning

@@ -1,6 +1,6 @@
 # Getting Started
 
-**Get MuxCore running in under a minute.** This guide covers installation, configuration, Docker setup, and adding your first module.
+**Get MuxCore running in under a minute.** This guide covers installation, configuration, and loading your first modules via tags from the official spool.
 
 ---
 
@@ -13,7 +13,29 @@ go install github.com/Muxcore-Media/core/cmd/muxcored@latest
 muxcored
 ```
 
-This starts the loom with no modules — just the platform. You'll have a health endpoint at `http://localhost:8080/health` and a gRPC mesh at `:9090`. Nothing else happens until you add modules.
+This starts the loom with no modules — just the platform. You'll have a health endpoint at `http://localhost:8080/health` and a gRPC mesh at `:9090`. Nothing else happens until you load modules.
+
+### Load Modules with a Tag
+
+Tags are curated module presets hosted in a spool. The official spool is at `Muxcore-Media/spool`:
+
+```bash
+# Start with the official default preset
+muxcored --tag default
+
+# Use a minimal preset
+muxcored --tag minimal
+```
+
+Core fetches the tag definition from the spool, resolves the listed modules, and launches them as sidecar processes. Modules connect to the gRPC mesh and register themselves — no recompilation needed.
+
+### With a Custom Spool
+
+```bash
+muxcored --tag my-setup --spool https://github.com/my-org/my-spool
+```
+
+> **Security Warning:** Third-party spools can list malicious modules. See [Spool Security](#spool-security) below.
 
 ### With Docker
 
@@ -23,21 +45,7 @@ cd core
 docker compose up
 ```
 
----
-
-## Build Presets
-
-Core compiles with zero modules by default. Build tags add module sets:
-
-```bash
-# Bare loom — zero modules, just the platform
-go build ./cmd/muxcored
-
-# Default preset — core modules
-go build -tags default ./cmd/muxcored
-```
-
-The default preset imports modules from `internal/presets/default.go`. To create your own, add a preset file that imports the modules you want.
+Add `MUXCORE_TAG=default` to your environment or `docker-compose.yml` to load modules.
 
 ---
 
@@ -131,6 +139,8 @@ All config fields can be overridden with environment variables. These take highe
 | Variable | Overrides | Example |
 |----------|-----------|---------|
 | `MUXCORE_CONFIG` | Config file path | `/etc/muxcore/config.json` |
+| `MUXCORE_TAG` | Tag to load from spool | `default` |
+| `MUXCORE_SPOOL` | Spool URL | `https://github.com/Muxcore-Media/spool` |
 | `MUXCORE_ADDR` | Server listen address | `:3000` |
 | `MUXCORE_TLS_CERT` | HTTP TLS certificate path | `/etc/ssl/cert.pem` |
 | `MUXCORE_TLS_KEY` | HTTP TLS private key path | `/etc/ssl/key.pem` |
@@ -146,53 +156,63 @@ All config fields can be overridden with environment variables. These take highe
 | `MUXCORE_GRPC_MTLS_CA` | mTLS CA certificate | `/etc/ssl/ca.pem` |
 | `MUXCORE_GRPC_SEED_NODES` | Cluster seed nodes | `node1:9090,node2:9090` |
 | `MUXCORE_CLUSTER_JOIN_TOKEN` | Cluster join token | `my-secret-token` |
+| `MUXCORE_AUDIT_PATH` | Audit log file path (JSONL) | `/var/log/muxcore/audit.jsonl` |
 
 ---
 
-## Adding Modules
+## How Tags Work
 
-Modules are independent Go packages. To add one:
+A tag is a JSON file in a spool repo. It lists which modules to load:
 
-### Method 1: Build Tags (Recommended)
-
-Create a preset file that imports your modules:
-
-```go
-// internal/presets/mysetup.go
-//go:build mysetup
-
-package presets
-
-import (
-    _ "github.com/Muxcore-Media/downloader-qbittorrent"
-    _ "github.com/Muxcore-Media/media-manager-movies"
-)
-```
-
-Build with your tag:
-
-```bash
-go build -tags mysetup ./cmd/muxcored
-```
-
-### Method 2: Custom Main
-
-Create your own `main.go` that imports modules:
-
-```go
-package main
-
-import (
-    _ "github.com/Muxcore-Media/downloader-qbittorrent"
-    _ "github.com/Muxcore-Media/media-manager-movies"
-)
-
-func main() {
-    // Bootstrap code — modules auto-register via init()
+```json
+{
+  "name": "default",
+  "description": "The official MuxCore starter setup",
+  "version": "1.0.0",
+  "modules": [
+    {
+      "repo": "https://github.com/Muxcore-Media/admin-ui",
+      "version": "v1.0.0",
+      "required": true
+    }
+  ]
 }
 ```
 
-Modules call `contracts.Register()` in their `init()` function. Core discovers them at build time.
+- `required: true` — core refuses to start without this module
+- `required: false` — core starts without it but logs a warning
+
+Modules run as separate processes (sidecars). They connect to core's gRPC mesh, register themselves, and communicate through the mesh. Core manages their lifecycle — spawning, health checks, shutdown.
+
+### Creating Your Own Tags
+
+1. Create a GitHub repo (your spool)
+2. Add a `tags/` directory
+3. Add JSON files for your tags
+4. Point MuxCore at your spool: `muxcored --tag my-tag --spool https://github.com/you/your-spool`
+
+---
+
+## Spool Security
+
+The official MuxCore spool is at `https://github.com/Muxcore-Media/spool`. Modules from the official spool are maintained by the MuxCore team.
+
+**Third-party spools are untrusted by default.** When you use `--spool <url>` with a non-official URL, you are trusting that spool's author to:
+
+- List legitimate module repos (not malicious forks)
+- Include security-critical modules (auth, rate limiting)
+- Specify current versions without known vulnerabilities
+- Not change the module list unexpectedly
+
+Modules run as child processes with the same OS privileges as core. A malicious module can access your filesystem, network, and environment variables.
+
+### Before Using a Third-Party Spool
+
+1. Audit the spool's module list and versions
+2. Verify each module repo is what it claims to be
+3. Check that security modules are included and not replaced with stubs
+4. Pin to a specific commit or tag, not a floating branch
+5. Run in a sandboxed environment first
 
 ---
 
@@ -201,10 +221,10 @@ Modules call `contracts.Register()` in their `init()` function. Core discovers t
 ```bash
 # Check the health endpoint
 curl http://localhost:8080/health
-
-# Response includes module health statuses:
-# {"status":"ok","modules":{"admin-ui":"healthy","api-rest":"healthy"}}
+# {"status":"ok","modules":{}}
 ```
+
+The `modules` field shows module health statuses. With sidecar modules, health is reported via the gRPC mesh.
 
 ---
 

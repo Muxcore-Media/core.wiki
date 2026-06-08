@@ -84,7 +84,7 @@ Modules need permission to talk to each other. A downloader shouldn't be able to
 ctx = contracts.WithCallerID(ctx, "downloader-qbittorrent")
 
 // Mesh client checks: "can downloader-qbittorrent call GetUsers on auth-local?"
-result, err := fabric.Mesh.Call(ctx, "auth-local", "GetUsers", payload)
+result, err := meshv1.NewModuleMeshClient(conn).Call(ctx, &meshv1.CallRequest{TargetModule:  "auth-local", "GetUsers", payload)
 // → Denied. Downloaders can't access user management.
 ```
 
@@ -109,6 +109,24 @@ Audit entries include:
 - **On what** — the resource affected
 - **When** — timestamp
 - **Trace ID** — links related actions across services
+- **PrevEntryHash** — SHA-256 of the previous entry, forming a tamper-evident chain
+- **Signature** — optional HMAC-SHA256 for cryptographic verification
+
+### Default Audit Logger
+
+Core ships with a built-in JSONL file logger. Set `audit.path` in `muxcore.json` or `MUXCORE_AUDIT_PATH` environment variable to enable it:
+
+```json
+{
+  "audit": {
+    "path": "/var/log/muxcore/audit.jsonl"
+  }
+}
+```
+
+When no path is configured, the audit logger is a no-op — all Log/Query/Export calls return immediately with zero overhead. This means audit logging is **safe to wire by default** and costs nothing until you turn it on.
+
+For production, swap in a module-based audit logger (e.g., database-backed with search indexing) by implementing the `AuditLogger` contract.
 
 ---
 
@@ -160,7 +178,7 @@ Nodes must present a pre-shared token to join the cluster:
 }
 ```
 
-Or: `MUXCORE_CLUSTER_JOIN_TOKEN=my-secret-cluster-token`
+Or: `MUXCORE_CLUSTER_JOIN_TOKEN=my-sec...ken`
 
 ---
 

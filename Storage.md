@@ -27,7 +27,7 @@ MuxCore solves this by abstracting storage behind **object IDs**. A module asks 
 
 ## The Golden Rule
 
-> **Modules must never touch filesystem paths.** Use `fabric.Storage.Get("object-id")`, never `os.Open("/media/movie.mkv")`.
+> **Modules must never touch filesystem paths.** Use `storagev1.NewStorageServiceClient(conn).Get(ctx, &storagev1.GetRequest{Key: "object-id"})`, never `os.Open("/media/movie.mkv")`.
 
 If a module touches a path, the entire abstraction collapses.
 
@@ -113,7 +113,7 @@ Not all storage supports the same operations. MuxCore uses small capability inte
 Modules check capabilities at runtime and adapt:
 
 ```go
-caps, _ := fabric.Storage.CapabilityCheck(ctx, objectKey)
+caps, _ := storagev1.NewStorageServiceClient(conn).Capabilities(ctx, &storagev1.CapabilitiesRequest{}); // check returned caps for  objectKey)
 for _, cap := range caps {
     switch cap {
     case "hardlinkable":

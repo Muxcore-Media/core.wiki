@@ -212,6 +212,53 @@ Module-to-module calls are protected by policy — modules declare who they are,
 
 ---
 
+## Cross-Node Module Tracking
+
+When MuxCore runs as a cluster (multiple core instances across machines), every node tracks which modules are running where. This is what makes the mesh routing and module failover work.
+
+### How It Works
+
+1. **Modules register locally.** A module connects to its local core instance via gRPC and calls `Register()`. The core adds it to its local registry.
+
+2. **Heartbeats advertise module lists.** Every 10 seconds, each core sends a heartbeat to every other core in the cluster. The heartbeat carries the node's current module list — every module ID registered on that node.
+
+3. **Peers sync module lists.** When core-2 receives a heartbeat from core-1, it updates its copy of core-1's `NodeInfo.modules`. Core-2 now knows that `transcoder-ffmpeg` is running on core-1.
+
+4. **Mesh routing uses the module map.** When a module on core-3 calls `transcoder-ffmpeg`, the mesh checks which node hosts it. If core-1 has it, the call gets routed through the core-to-core gRPC connection to core-1, then delivered locally.
+
+### What Happens When a Node Dies
+
+1. Core-1 stops sending heartbeats (process killed, machine down, network partition).
+2. After 30 seconds without a heartbeat, core-2 and core-3 independently evict core-1 from their member lists.
+3. Core-1's module list is removed alongside its node entry. The mesh stops routing calls to it.
+4. A `TYPE_NODE_LEFT` cluster event fires, notifying any watchers.
+
+### Module Failover
+
+If `transcoder-ffmpeg` was running on core-1 and core-1 dies:
+
+1. Core-1 gets evicted after 30s. `transcoder-ffmpeg` disappears from the cluster module map.
+2. `transcoder-ffmpeg` itself detects its gRPC connection to core-1 is broken.
+3. It queries `Members()` on any surviving core to find a new home.
+4. It connects to core-2, calls `Register()`, and resumes operation.
+5. Core-2's next heartbeat advertises `transcoder-ffmpeg` in its module list.
+6. Core-3 receives the heartbeat and updates its routing table.
+
+The mesh now routes `transcoder-ffmpeg` calls to core-2. Other modules never noticed the failover — they were calling "transcoder-ffmpeg" the whole time. The mesh handled the relocation transparently.
+
+### Cluster Events
+
+Any module can subscribe to cluster membership changes via `DiscoveryService.Watch()`:
+
+| Event | When |
+|-------|------|
+| `TYPE_NODE_JOINED` | A new core instance joins the cluster |
+| `TYPE_NODE_LEFT` | A core instance is evicted (dead) or gracefully leaves |
+| `TYPE_NODE_DEGRADED` | A node reports reduced capability |
+| `TYPE_LEADER_CHANGED` | Cluster leader election produces a new leader |
+
+---
+
 ## The Fabric at a Glance
 
 ```

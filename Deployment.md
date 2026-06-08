@@ -1,12 +1,12 @@
 # Deployment
 
-**MuxCore scales from a single machine to a globally distributed cluster without changing the architecture.** Start simple — one Docker container, like Sonarr. Grow to multiple machines when you need to.
+**MuxCore scales from a single machine to a globally distributed cluster without changing the architecture.** Start simple — one binary, sidecar modules. Grow to multiple machines when you need to.
 
 ---
 
 ## Phase 1: Single Machine
 
-The simplest setup — one machine, one binary, all modules compiled in.
+The simplest setup — one machine, one core binary, modules as separate processes.
 
 ```
 docker compose up
@@ -19,33 +19,41 @@ docker compose up
 │      Docker Host          │
 │                           │
 │  ┌──────────────────────┐ │
-│  │  MuxCore              │ │
-│  │  (core + all modules) │ │
+│  │  MuxCore (the loom)  │ │
 │  │                       │ │
 │  │  HTTP API  → :8080   │ │
 │  │  gRPC Mesh → :9090   │ │
 │  │  Admin UI             │ │
 │  └──────────────────────┘ │
+│                           │
+│  ┌──────────────────────┐ │
+│  │  Sidecar Modules      │ │
+│  │  - downloader         │ │
+│  │  - media-manager      │ │
+│  │  - transcoder         │ │
+│  │  - notification       │ │
+│  └──────────────────────┘ │
 └──────────────────────────┘
 ```
 
-- Single binary with embedded modules
+- Core binary starts the loom
+- Modules are separate binaries spawned by core (or run independently)
 - In-memory event bus (zero external dependencies)
 - Local filesystem storage
 - No database needed for single-node
 - **Just as easy as installing Sonarr**
 
-### Build Variants
+### Sidecar Modules
+
+Modules are standalone binaries. Core spawns them as child processes, or you run them separately:
 
 ```bash
-# Default preset — admin UI, REST API, scheduler
-go build -tags default ./cmd/muxcored
+# Start core (fetches and spawns modules from the spool)
+muxcored --tag default
 
-# Bare loom — zero modules, just the platform
-go build ./cmd/muxcored
-
-# Custom preset — create your own imports file
-go build -tags mypreset ./cmd/muxcored
+# Or — start core bare, connect modules manually
+muxcored
+./downloader-qbittorrent --muxcore-mesh-addr :9090 --muxcore-module-id downloader-qbittorrent
 ```
 
 ### Configuration
@@ -79,9 +87,10 @@ Add worker nodes for distributed transcoding, storage, and failover.
 ### New Capabilities
 - **Distributed transcoding** — tasks go to the least-loaded GPU
 - **Worker failover** — if worker 1 dies, tasks move to worker 2
+- **Module failover** — modules reconnect to surviving cores after a node death
 - **Shared task queue** — backed by cache module (Redis/Valkey)
 - **Shared metadata** — backed by database module (Postgres/SQLite)
-- **Module mobility** — move a module to a different machine
+- **Module mobility** — run a module on any machine that connects to the mesh
 
 ### Database and Cache Are Modules
 
@@ -171,7 +180,7 @@ Or with environment variables:
 
 ```bash
 export MUXCORE_GRPC_SEED_NODES="primary-node:9090,backup-node:9090"
-export MUXCORE_CLUSTER_JOIN_TOKEN="my-secret-cluster-token"
+export MUXCORE_CLUSTER_JOIN_TOKEN="my-sec...oken"
 ```
 
 ### What Happens
@@ -181,12 +190,30 @@ export MUXCORE_CLUSTER_JOIN_TOKEN="my-secret-cluster-token"
 3. Receives cluster member list + leader ID
 4. Registers with the cluster
 5. Other nodes discover it via cluster events
+6. **Heartbeat loop starts** — the new node sends heartbeats every 10 seconds carrying its module list
+7. **Existing nodes sync** — they learn the new node's modules from incoming heartbeats
+
+### Heartbeat and Module Tracking
+
+Every core instance sends a heartbeat to every other core every 10 seconds. Heartbeats carry the node's current module list — every module ID registered on that node. This is how the cluster maintains an accurate map of which modules are on which machine.
+
+If a node stops sending heartbeats for 30 seconds, it is evicted from the cluster. Its module list is removed, and mesh routing stops sending calls to it.
+
+### Node Failure and Module Recovery
+
+When a node dies:
+1. Surviving nodes detect heartbeat loss → evict after 30s
+2. Modules on the dead node lose their gRPC connection
+3. Modules query `DiscoveryService.Members()` to find a surviving core
+4. Modules reconnect, re-register, and resume
+5. The new core's next heartbeat advertises the module
+6. Mesh routing updates — other modules never noticed the outage
 
 ---
 
 ## Module Deployment (Multi-Machine)
 
-In Phase 2+, modules can run as separate containers:
+Modules run as separate containers or binaries, connecting to whichever core instance is closest:
 
 ```yaml
 # docker-compose.yml
@@ -196,12 +223,15 @@ services:
 
   downloader-qbittorrent:
     image: muxcore-media/downloader-qbittorrent:latest
-    environment:
-      - MUXCORE_ADDR=muxcore:8080
-      - MODULE_TOKEN=***
+    command:
+      - --muxcore-mesh-addr=muxcore:9090
+      - --muxcore-module-id=downloader-qbittorrent
 
   transcoder-ffmpeg:
     image: muxcore-media/transcoder-ffmpeg:latest
+    command:
+      - --muxcore-mesh-addr=muxcore:9090
+      - --muxcore-module-id=transcoder-ffmpeg
     deploy:
       resources:
         reservations:
@@ -218,7 +248,7 @@ services:
 | Environment | Phase 1 | Phase 2 | Phase 3 |
 |-------------|---------|---------|---------|
 | **Home lab** | Docker Compose | Cluster | K3s |
-| **Seedbox** | Single binary | Cluster | K8s |
+| **Seedbox** | Single binary + modules | Cluster | K8s |
 | **Enterprise** | — | Cluster | K8s/Nomad |
 | **Media provider** | — | — | Full K8s |
 
@@ -238,4 +268,5 @@ services:
 
 - [Getting Started](Getting-Started) — single-machine setup
 - [Security](Security) — TLS, mTLS, and join token configuration
+- [Core Concepts](Core-Concepts) — cross-node module tracking and failover
 - [Roadmap](Roadmap) — what's coming next
