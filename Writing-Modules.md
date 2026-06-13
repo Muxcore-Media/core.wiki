@@ -129,7 +129,6 @@ package main
 
 import (
     "context"
-    "encoding/json"
     "flag"
     "log/slog"
     "os"
@@ -146,6 +145,8 @@ import (
 func main() {
     meshAddr := flag.String("muxcore-mesh-addr", "localhost:9090", "gRPC address of the MuxCore mesh")
     moduleID := flag.String("muxcore-module-id", "my-module", "Module identifier")
+    tlsCert := flag.String("muxcore-tls-cert", "", "Path to TLS client certificate (auto-provided by core)")
+    tlsKey := flag.String("muxcore-tls-key", "", "Path to TLS client private key (auto-provided by core)")
     flag.Parse()
 
     // Connect to core mesh with retry
@@ -173,11 +174,21 @@ func main() {
     regClient := modulev1.NewModuleRegistrationClient(conn)
     mod := internal.NewModule(*moduleID, *meshAddr, conn)
     info := mod.Info()
-    infoJSON, _ := json.Marshal(info)
 
     resp, err := regClient.Register(context.Background(), &modulev1.RegisterRequest{
-        ModuleId: *moduleID,
-        InfoJson: infoJSON,
+        ModuleId:   *moduleID,
+        ModuleInfo: &modulev1.ModuleInfo{
+            Id:             info.ID,
+            Name:           info.Name,
+            Version:        info.Version,
+            Roles:          info.Roles,
+            Description:    info.Description,
+            Author:         info.Author,
+            Capabilities:   info.Capabilities,
+            DependsOn:      info.DependsOn,
+            MinCoreVersion: info.MinCoreVersion,
+            HttpAddr:       info.HTTPAddr,
+        },
         MeshAddr: *meshAddr,
     })
     if err != nil || !resp.Accepted {
@@ -202,14 +213,45 @@ func main() {
 Every sidecar binary must:
 - Accept `--muxcore-mesh-addr` (default: `localhost:9090`)
 - Accept `--muxcore-module-id` (its identifier)
+- Accept `--muxcore-tls-cert` and `--muxcore-tls-key` (auto-provided by core when spawned via `--tag`)
 - Connect to the gRPC mesh
-- Call `ModuleRegistration.Register()` with JSON-serialized `ModuleInfo`
+- Call `ModuleRegistration.Register()` with structured `ModuleInfo`
 - Respond to SIGTERM/SIGINT for graceful shutdown
 - Call `ModuleRegistration.Unregister()` on exit
 
 ---
 
-## Step 4: Add Marketplace Metadata
+## External Modules (Bootstrap Tokens)
+
+If your module runs **outside** core's sidecar manager (separate container, different machine), you cannot rely on auto-issued TLS certificates. Instead, use the `BootstrapRegister` RPC with a one-time token:
+
+1. Generate a bootstrap token for your module on the core node
+2. Pass the token to your module (via env var, config file, or CLI flag)
+3. Your module calls `BootstrapRegister` to receive a signed certificate
+4. Your module reconnects with mTLS using the received credentials
+
+```go
+regClient := modulev1.NewModuleRegistrationClient(conn)
+
+// Exchange bootstrap token for a signed certificate
+bootstrapResp, err := regClient.BootstrapRegister(ctx, &modulev1.BootstrapRegisterRequest{
+    Token:    *bootstrapToken,
+    ModuleId: *moduleID,
+})
+if err != nil || !bootstrapResp.Accepted {
+    slog.Error("bootstrap registration failed", "error", err)
+    os.Exit(1)
+}
+
+// Use the returned credentials for subsequent connections
+certPEM := bootstrapResp.SignedCert
+keyPEM := bootstrapResp.KeyPem
+caPEM := bootstrapResp.CaCert
+```
+
+The token is single-use, expires after 5 minutes, and is bound to a specific module ID. See [Module TLS Authentication](Module-TLS-Authentication) for the full architecture.
+
+---
 
 Create `muxcore.json` in the repo root:
 
@@ -351,6 +393,92 @@ A storage module registers with role `"storage"` and announces capabilities like
 
 ---
 
+## Media Library Module (Admin UI Integration)
+
+Media modules (movies, TV, books) can expose browsing, search, metadata editing, and artwork management to the admin UI by implementing the `MediaAdminService` gRPC service.
+
+### 1. Import the contract
+
+```go
+import (
+    mediaadminv1 "github.com/Muxcore-Media/contracts-media-admin/gen/muxcore/media/admin/v1"
+)
+```
+
+### 2. Implement the gRPC server
+
+```go
+type mediaAdminServer struct {
+    mediaadminv1.UnimplementedMediaAdminServer
+    // Your media module state
+}
+
+func (s *mediaAdminServer) GetMediaTypeInfo(ctx context.Context, req *mediaadminv1.GetMediaTypeInfoRequest) (*mediaadminv1.GetMediaTypeInfoResponse, error) {
+    return &mediaadminv1.GetMediaTypeInfoResponse{
+        DisplayName: "Movies",    // Shows as nav tab label
+        FilterFields: []*mediaadminv1.FilterField{
+            {Key: "year", Label: "Year", Type: "number"},
+            {Key: "genre", Label: "Genre", Type: "select", Options: []string{"Action", "Comedy", "Drama"}},
+        },
+    }, nil
+}
+
+func (s *mediaAdminServer) ListItems(ctx context.Context, req *mediaadminv1.ListItemsRequest) (*mediaadminv1.ListItemsResponse, error) {
+    // Query your database (via DatabaseProvider) and return items
+    items := []*mediaadminv1.MediaItem{
+        {
+            Id: "123", Title: "The Terminator", Year: 1984,
+            Genres: []string{"Action", "Sci-Fi"},
+            Metadata: map[string]string{"director": "James Cameron", "runtime": "108"},
+        },
+    }
+    return &mediaadminv1.ListItemsResponse{Items: items, Total: 1, Page: 1}, nil
+}
+
+func (s *mediaAdminServer) GetItem(ctx context.Context, req *mediaadminv1.GetItemRequest) (*mediaadminv1.GetItemResponse, error) {
+    // Return single item with full detail
+}
+
+func (s *mediaAdminServer) UpdateMetadata(ctx context.Context, req *mediaadminv1.UpdateMetadataRequest) (*mediaadminv1.UpdateMetadataResponse, error) {
+    // Update item metadata in your database
+}
+
+func (s *mediaAdminServer) ListArtwork(ctx context.Context, req *mediaadminv1.ListArtworkRequest) (*mediaadminv1.ListArtworkResponse, error) {
+    // Return artwork URLs for the item
+}
+
+func (s *mediaAdminServer) ReplaceArtwork(stream mediaadminv1.MediaAdminService_ReplaceArtworkServer) error {
+    // Receive artwork image chunks and store
+}
+```
+
+### 3. Register the gRPC server alongside your module's other services
+
+```go
+grpcSrv := grpc.NewServer()
+mediaadminv1.RegisterMediaAdminServiceServer(grpcSrv, &mediaAdminServer{})
+// Also register any other services your module provides
+```
+
+### 4. Register with the `"media.library"` capability
+
+```go
+info := contracts.ModuleInfo{
+    ID:           "media-movies",
+    Name:         "Movies",
+    Description:  "Movie library management",
+    Roles:        []string{"media_manager"},
+    Capabilities: []string{"media.library"},
+    HttpAddr:     ":9410",    // gRPC port MediaAdminService listens on
+}
+```
+
+### 5. Data model
+
+Use the central `DatabaseProvider` for persistence. Each media module runs its own migrations (`Migrate()`) to create its tables within the shared database. The `metadata map<string,string>` field on `MediaItem` carries type-specific fields (runtime for movies, episode count for TV, page count for books) — this is the Meta pattern. The admin UI renders them generically.
+
+---
+
 ## Testing Your Module
 
 Unit tests mock the external services (HTTP servers, gRPC backends). Integration tests need a running `muxcored` instance.
@@ -401,8 +529,8 @@ Before publishing:
 
 - [ ] `go.mod` depends on `github.com/Muxcore-Media/core` plus domain contract repos
 - [ ] Sidecar entry point at `cmd/module/main.go`
-- [ ] Accepts `--muxcore-mesh-addr` and `--muxcore-module-id` flags
-- [ ] Calls `ModuleRegistration.Register()` at startup
+- [ ] Accepts `--muxcore-mesh-addr`, `--muxcore-module-id`, `--muxcore-tls-cert`, and `--muxcore-tls-key` flags
+- [ ] Calls `ModuleRegistration.Register()` at startup with structured `ModuleInfo`
 - [ ] Calls `ModuleRegistration.Unregister()` at shutdown
 - [ ] Handles SIGTERM/SIGINT for graceful shutdown
 - [ ] Implements `contracts.Module` (Info, Init, Start, Stop, Health)

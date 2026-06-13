@@ -38,7 +38,8 @@ Place `muxcore.json` in the working directory, or override the path with `MUXCOR
 | `cert_file` | string | `""` | Path to TLS certificate PEM file |
 | `key_file` | string | `""` | Path to TLS private key PEM file |
 | `mtls_enabled` | bool | `false` | Require mutual TLS |
-| `ca_cert_file` | string | `""` | Path to CA cert for mTLS client verification |
+| `ca_cert_file` | string | `""` | Path to CA cert for mTLS client verification (manual setup) |
+| `ca_cert_dir` | string | `""` | Directory for internal auto-generated CA (`ca.crt` + `ca.key`). Defaults to `<data-dir>/ca/` |
 | `seed_nodes` | []string | `[]` | Cluster seed node addresses (`host:port`) |
 | `join_token` | string | `""` | Pre-shared token required to join the cluster |
 | `max_message_size_mb` | int | `32` | gRPC max message size in MB (affects storage streaming). Must be positive. |
@@ -149,6 +150,7 @@ All environment variables override their corresponding config file keys. Variabl
 | `MUXCORE_GRPC_TLS_KEY` | `grpc.key_file` | `""` |
 | `MUXCORE_GRPC_MTLS_ENABLED` | `grpc.mtls_enabled` | `false` |
 | `MUXCORE_GRPC_MTLS_CA` | `grpc.ca_cert_file` | `""` |
+| `MUXCORE_GRPC_CA_CERT_DIR` | `grpc.ca_cert_dir` | `""` |
 | `MUXCORE_GRPC_SEED_NODES` | `grpc.seed_nodes` | `""` (comma-separated) |
 | `MUXCORE_CLUSTER_JOIN_TOKEN` | `grpc.join_token` | `""` |
 | `MUXCORE_INSECURE_DISABLE_TLS` | (behavior flag) | unset |
@@ -174,13 +176,6 @@ All environment variables override their corresponding config file keys. Variabl
 | Variable | Config Key | Default |
 |----------|-----------|---------|
 | `MUXCORE_AUDIT_PATH` | `audit.path` | `""` (disabled) |
-
-### Module Policy
-
-| Variable | Purpose | Default |
-|----------|---------|---------|
-| `MUXCORE_STRICT_CALL_POLICY` | Hard-deny capability-mismatched mesh calls | `false` (soft-warn) |
-| `MUXCORE_STRICT_PUBLISH_POLICY` | Hard-deny capability-mismatched event publishes | `false` (soft-warn) |
 
 ### Event Bus
 
@@ -269,7 +264,7 @@ export MUXCORE_GRPC_TLS_CERT=/etc/ssl/grpc-cert.pem
 export MUXCORE_GRPC_TLS_KEY=/etc/ssl/grpc-key.pem
 ```
 
-### Mutual TLS (mTLS)
+### Mutual TLS (mTLS) — External CA
 
 ```bash
 export MUXCORE_GRPC_TLS_CERT=/etc/ssl/grpc-cert.pem
@@ -277,6 +272,17 @@ export MUXCORE_GRPC_TLS_KEY=/etc/ssl/grpc-key.pem
 export MUXCORE_GRPC_MTLS_ENABLED=true
 export MUXCORE_GRPC_MTLS_CA=/etc/ssl/ca.pem
 ```
+
+### Mutual TLS (mTLS) — Internal CA
+
+Core can auto-generate its own CA. No external CA setup needed:
+
+```bash
+export MUXCORE_GRPC_MTLS_ENABLED=true
+export MUXCORE_GRPC_CA_CERT_DIR=/etc/muxcore/ca
+```
+
+The internal CA creates `ca.crt` and `ca.key` in the specified directory on first start. Core-spawned modules get auto-issued certificates. See [Module TLS Authentication](Module-TLS-Authentication) for full details.
 
 ---
 

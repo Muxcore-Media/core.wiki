@@ -258,12 +258,42 @@ External modules will run as separate processes with limited OS permissions:
 
 ---
 
+---
+
+## Cryptographic Module Identity
+
+When mTLS is enabled, every module connecting to the gRPC mesh presents a TLS client certificate whose Common Name (CN) is the module ID. Core verifies the CN matches the `module_id` in the `Register` RPC:
+
+```
+TLS handshake → extract CN from client cert → verify against RegisterRequest.ModuleId
+```
+
+**This replaces the trust-on-first-use `x-caller-id` header pattern.** Peer address binding is used only as a dev-mode fallback when `MUXCORE_INSECURE_DISABLE_TLS=true`.
+
+### Certificate Issuance
+
+| Path | How It Works |
+|------|-------------|
+| **Core-spawned** | Module manager issues cert automatically → passes via `--muxcore-tls-cert` / `--muxcore-tls-key` |
+| **External** | Module calls `BootstrapRegister` with a one-time token → receives signed cert + key + CA |
+
+See [Module TLS Authentication](Module-TLS-Authentication) for the full architecture.
+
+### Benefits
+
+- **Cryptographic binding** — module identity is tied to a TLS certificate, not a self-declared header
+- **No shared secrets** — each module gets its own keypair, not a shared token
+- **Cluster-wide trust** — the same CA is distributed to all cluster nodes, so modules can move between nodes
+- **Revocation by expiration** — module certificates expire after 365 days and must be renewed
+
+---
+
 ## Security Roadmap
 
 | Phase | Features |
 |-------|----------|
-| **MVP (Current)** | Local accounts auth, API tokens, RBAC, TLS encryption, audit logging, call policy |
-| **Phase 2** | OIDC/SSO, LDAP, mTLS enforcement, module permission declarations |
+| **MVP (Current)** | Local accounts auth, API tokens, RBAC, TLS encryption, mTLS enforcement, internal CA, audit logging, call policy |
+| **Phase 2** | OIDC/SSO, LDAP, module permission declarations |
 | **Phase 3** | Sandbox policies, network segmentation, SIEM integration |
 
 ---

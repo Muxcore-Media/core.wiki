@@ -143,6 +143,57 @@ The full registry is maintained in the `contracts-reconciler` repo's `canonical.
 
 ---
 
+## Runtime Spool Management via gRPC
+
+Core exposes the `SpoolService` gRPC service for runtime management of spools and tag deployments. Admin tools use this to inspect available spools, list tags, and trigger deployments without restarting:
+
+### SpoolService RPCs
+
+| RPC | Purpose |
+|-----|---------|
+| `ListSpools` | Returns all configured spool URLs (active spool from `--spool`, plus any configured runtime spools) |
+| `ListTags` | Lists all tag names available on a given spool, with descriptions and module counts |
+| `FetchTag` | Fetches a tag definition without deploying — inspect what modules would be loaded |
+| `DeployTag` | Fetches a tag, resolves modules, verifies checksums, and spawns new ones. Idempotent — already-running modules are skipped |
+
+### Example: Deploy a Tag at Runtime
+
+```bash
+# Using muxcorectl (or any gRPC client):
+# Call DeployTag to load the "media-stack" tag without restarting core
+```
+
+```go
+spoolClient := spoolv1.NewSpoolServiceClient(conn)
+
+resp, err := spoolClient.DeployTag(ctx, &spoolv1.DeployTagRequest{
+    SpoolUrl: "https://github.com/Muxcore-Media/spool",
+    TagName:  "media-stack",
+})
+// resp.Spawned   → number of modules newly spawned
+// resp.Skipped   → modules already running
+// resp.Failed    → modules that failed to start
+```
+
+The `DeployTag` response reports per-module results:
+
+```json
+{
+  "tag_name": "media-stack",
+  "results": [
+    {"module_id": "downloader-qbittorrent", "spawned": true, "already_running": false},
+    {"module_id": "media-movies", "spawned": false, "already_running": true}
+  ],
+  "spawned": 1,
+  "skipped": 1,
+  "failed": 0
+}
+```
+
+See [Admin API](Admin-API) for the full gRPC reference.
+
+---
+
 ## Philosophy
 
 MuxCore contracts are **patterns**, not org-bound dependencies. Two modules implementing the same interface pattern should be interchangeable regardless of which GitHub org published the `.go` file.

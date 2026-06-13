@@ -15,9 +15,9 @@ Each contract lists:
 
 ---
 
-## Fabric Services (Always Available)
+## Core Services (Always Available)
 
-These eight services come pre-wired in the `Fabric` struct. Every module gets them.
+These services are always available via gRPC on the mesh address. Sidecar modules access them through generated proto clients.
 
 ### Registry — Module Discovery
 
@@ -74,19 +74,6 @@ type StorageOrchestrator interface {
     Stream(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error)
     CapabilityCheck(ctx context.Context, key string) ([]string, error)
     ProviderCount() int
-}
-```
-
-### RouteRegistrar — HTTP Endpoints
-
-**What it does:** Let modules register their own HTTP handlers.
-
-**How to get it:** Via core HTTP API server
-
-```go
-type RouteRegistrar interface {
-    Handle(pattern string, handler http.Handler)
-    HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
 }
 ```
 
@@ -503,6 +490,7 @@ Extended with module discovery RPCs for sidecar modules:
 | `FindByCapability(FindByCapabilityRequest) returns FindByCapabilityResponse` | Find modules by capability string |
 | `FindByRole(FindByRoleRequest) returns FindByRoleResponse` | Find modules by role string |
 | `Resolve(ResolveRequest) returns ResolveResponse` | Get a single module's info by ID |
+| `ListAll(ListAllRequest) returns ListAllResponse` | All registered modules (local + peer), with state and health |
 
 Plus cluster membership RPCs: `Join`, `Leave`, `Heartbeat`, `Members`, `Watch`.
 
@@ -531,17 +519,51 @@ Plus cluster membership RPCs: `Join`, `Leave`, `Heartbeat`, `Members`, `Watch`.
 
 | RPC | Purpose |
 |-----|---------|
-| `Register(RegisterRequest) returns RegisterResponse` | Register a sidecar module (returns `mesh_addr`) |
+| `Register(RegisterRequest) returns RegisterResponse` | Register a sidecar module (returns `mesh_addr`, `node_id`) |
 | `Unregister(UnregisterRequest) returns UnregisterResponse` | Unregister at shutdown |
+| `BootstrapRegister(BootstrapRegisterRequest) returns BootstrapRegisterResponse` | External modules obtain a signed TLS certificate using a one-time token |
 
 **Proto:** `muxcore/module/v1/registration.proto`
+
+### SpoolService (Admin)
+
+| RPC | Purpose |
+|-----|---------|
+| `ListSpools(ListSpoolsRequest) returns ListSpoolsResponse` | Returns all configured spool URLs |
+| `ListTags(ListTagsRequest) returns ListTagsResponse` | Lists all tag names on a spool |
+| `FetchTag(FetchTagRequest) returns FetchTagResponse` | Fetches a tag definition without deploying |
+| `DeployTag(DeployTagRequest) returns DeployTagResponse` | Fetches, resolves, and spawns modules from a tag. Idempotent |
+
+**Proto:** `muxcore/spool/v1/spool.proto`
+
+### ModuleLifecycleService (Admin)
+
+| RPC | Purpose |
+|-----|---------|
+| `ListModules(ListModulesRequest) returns ListModulesResponse` | All modules known to this node with state and health |
+| `SpawnModule(SpawnModuleRequest) returns SpawnModuleResponse` | Resolve and spawn a module from a tag entry |
+| `StopModule(StopModuleRequest) returns StopModuleResponse` | Send SIGTERM and wait for stop |
+| `RestartModule(RestartModuleRequest) returns RestartModuleResponse` | Kill and re-spawn from existing binary |
+
+**Proto:** `muxcore/lifecycle/v1/lifecycle.proto`
+
+### AuditService (Admin)
+
+| RPC | Purpose |
+|-----|---------|
+| `Query(AuditQueryRequest) returns AuditQueryResponse` | Search audit entries by actor, action, resource, time range |
+| `Export(AuditExportRequest) returns stream AuditExportChunk` | Stream matching entries in JSON or CSV |
+| `VerifyChain(AuditVerifyChainRequest) returns AuditVerifyChainResponse` | Hash-chain integrity check without exposing entry content |
+| `Log(LogRequest) returns LogResponse` | Write an entry to the audit log |
+
+**Proto:** `muxcore/audit/v1/audit.proto`
 
 ### Service Discovery Flow
 
 ```
 Sidecar Module                      Core gRPC (mesh_addr)
      │                                       │
-     │── Register(info_json) ───────────────►│  ModuleRegistration
+     │── Register(ModuleInfo) ──────────────►│  ModuleRegistration
      │◄─ RegisterResponse{mesh_addr} ────────│
      │                                       │
      │── FindByCapability("storage") ───────►│  DiscoveryService
@@ -636,41 +658,73 @@ type Executor interface {
 
 ### WorkflowEngine
 
-**File:** 
+**Capability:** `"workflow.engine"`
 
-Multi-step tapestry orchestration. Discovered via .
+Multi-step tapestry orchestration. Discovered via `FindByCapability("workflow.engine")`.
 
 | Method | Description |
 |--------|-------------|
-|  | Store a tapestry template |
-|  | Remove a tapestry template |
-|  | Retrieve a tapestry template |
-|  | List all registered tapestries |
-|  | Start a tapestry execution |
-|  | Check tapestry progress |
-|  | Stop a running tapestry |
-|  | Suspend at next step boundary |
-|  | Continue a paused tapestry |
-|  | Query tapestry history |
+| `RegisterDefinition` | Store a tapestry template |
+| `RemoveDefinition` | Remove a tapestry template |
+| `GetDefinition` | Retrieve a tapestry template |
+| `ListDefinitions` | List all registered tapestries |
+| `Run` | Start a tapestry execution |
+| `Status` | Check tapestry progress |
+| `Cancel` | Stop a running tapestry |
+| `Pause` | Suspend at next step boundary |
+| `Resume` | Continue a paused tapestry |
+| `ListRuns` | Query tapestry history |
 
-**Types:** , , , , 
+**Types:** `TapestryDefinition`, `TapestryStep`, `TapestryRun`, `StepResult`, `TapestryRunFilter`
 
-**Event types:** , , ,
-, , ,
-, , 
+**Event types:** `workflow.step.started`, `workflow.step.completed`, `workflow.step.failed`
 
-**Step-to-step data passing:**  + 
+**Step-to-step data passing:** `StepResult.Output` + `TapestryStep.InputMapping`
 
-**DAG support:**  enables parallel converging steps.
+**DAG support:** `depends_on` enables parallel converging steps.
 
-**New contract methods added May 2026 (non-breaking core interface extensions):**
+## Media Admin Service Contract
 
--  — topologically sorted module IDs respecting 
--  — reverse dependents for impact analysis
--  — task migration after node failure
--  — exactly-once guard with 
--  — tagged subscription
--  — bulk handler removal
+**Repo:** `github.com/Muxcore-Media/contracts-media-admin`
+**Capability:** `"media.library"`
+
+Media library modules (movies, TV, books, etc.) implement the `MediaAdminService` gRPC service to provide browsing, search, metadata editing, and artwork management to the admin UI. Core never imports this proto — it is a domain contract between media modules and the admin UI.
+
+### Proto: `muxcore.media.admin.v1.MediaAdminService`
+
+**RPCs:**
+
+| RPC | Request | Response | Purpose |
+|-----|---------|----------|---------|
+| `GetMediaTypeInfo` | `GetMediaTypeInfoRequest` | `GetMediaTypeInfoResponse` | Returns display name ("Movies"), icon, and available filter fields for the admin UI nav tab |
+| `ListItems` | `ListItemsRequest` | `ListItemsResponse` | Paginated, filterable, searchable list of media items |
+| `GetItem` | `GetItemRequest` | `GetItemResponse` | Single media item with full detail |
+| `UpdateMetadata` | `UpdateMetadataRequest` | `UpdateMetadataResponse` | Edit title, description, and type-specific metadata fields |
+| `ListArtwork` | `ListArtworkRequest` | `ListArtworkResponse` | Artwork variants for a media item |
+| `ReplaceArtwork` | stream `ReplaceArtworkRequest` | `ReplaceArtworkResponse` | Upload or replace artwork image |
+
+### Key Design: The Meta Pattern
+
+Each `MediaItem` carries a `map<string, string> metadata` field for type-specific data. Movie modules store `{"runtime": "148", "director": "James Cameron"}`, TV modules store `{"season_count": "5", "episode_count": "62"}`, book modules store `{"author": "Frank Herbert", "page_count": "412"}`. The admin UI renders these fields generically based on `FilterField` definitions from `GetMediaTypeInfo`.
+
+### Communication Pattern
+
+The admin UI discovers media modules by `FindByCapability("media.library")`, gets each module's `HTTPAddr`, dials the module's gRPC `MediaAdminService` endpoint directly, and calls the appropriate RPC. This is the same direct-gRPC pattern used for the auth provider.
+
+### Module Registration
+
+Media modules must register with core declaring the `"media.library"` capability:
+
+```go
+regClient.Register(ctx, &modulev1.RegisterRequest{
+    ModuleId: "media-movies",
+    ModuleInfo: &modulev1.ModuleInfo{
+        Name:         "Movies",
+        Capabilities: []string{"media.library"},
+        HttpAddr:     ":9410",  // gRPC port for MediaAdminService
+    },
+})
+```
 
 ## Domain Contracts
 

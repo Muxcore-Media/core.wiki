@@ -20,10 +20,11 @@
 - [x] Cluster leader election — term-based, deterministic rank, automatic re-election
 - [x] Spool system — tag fetching with SSRF protection, checksum verification
 - [x] Sidecar module manager — spawn, verify checksums, graceful shutdown
-- [x] Admin/debug endpoints — `/admin/*` for runtime introspection
+- [x] Admin gRPC services — SpoolService, ModuleLifecycleService, AuditService for runtime management
 - [x] Core self-health probes — pluggable probes with cached aggregation
 - [x] Startup invariant checks — writable dirs, cosign.pub, Go version
 - [x] Core version compatibility — `MinCoreVersion` enforcement at module registration
+- [x] Internal certificate authority — auto-generated CA, mTLS module authentication, bootstrap token registration
 - [x] Config hot-reload — SIGHUP applies safe changes live
 - [x] Graceful shutdown — drain HTTP → gRPC → modules → conn pool
 - [x] gRPC connection pool — heartbeat and mesh call reuse, 5-min idle eviction
@@ -43,6 +44,7 @@ These services have working implementations in `internal/`:
 | **Core Health** | Pluggable probe registry with 5s cache | `internal/health/core.go` |
 | **Startup Checks** | Invariant validation before subsystem init | `internal/startup/checks.go` |
 | **Version Compat** | SemVer check at module registration | `internal/version/version.go` |
+| **Cert Authority** | Internal CA with ECDSA P-256, auto-generation, bootstrap tokens, cluster PKI distribution | `internal/grpcmesh/certauth.go` |
 
 ### Infrastructure Contracts (interfaces defined, need module implementations)
 

@@ -77,7 +77,7 @@ events.Publish(ctx, &eventsv1.PublishRequest{
 
 ### Publish Policy
 
-Event publication is subject to capability-based enforcement. The built-in `PublishPolicyProvider` checks that the publishing module's declared capabilities include the event type being published. Set `MUXCORE_STRICT_PUBLISH_POLICY=true` to hard-deny capability mismatches.
+Event publication is subject to capability-based enforcement. The event bus denies all publication until a `PublishPolicyProvider` module is registered (deny-by-default). The built-in provider checks that the publishing module's declared capabilities include the event type being published.
 
 ---
 

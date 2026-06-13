@@ -153,7 +153,8 @@ All config fields can be overridden with environment variables. These take highe
 | `MUXCORE_GRPC_TLS_CERT` | gRPC TLS certificate | `/etc/ssl/grpc-cert.pem` |
 | `MUXCORE_GRPC_TLS_KEY` | gRPC TLS private key | `/etc/ssl/grpc-key.pem` |
 | `MUXCORE_GRPC_MTLS_ENABLED` | Enable mutual TLS | `true` |
-| `MUXCORE_GRPC_MTLS_CA` | mTLS CA certificate | `/etc/ssl/ca.pem` |
+| `MUXCORE_GRPC_MTLS_CA` | External CA certificate for mTLS client verification | `/etc/ssl/ca.pem` |
+| `MUXCORE_GRPC_CA_CERT_DIR` | Internal CA directory for auto-generated certs | `~/.muxcore/ca/` |
 | `MUXCORE_GRPC_SEED_NODES` | Cluster seed nodes | `node1:9090,node2:9090` |
 | `MUXCORE_CLUSTER_JOIN_TOKEN` | Cluster join token | `my-secret-token` |
 | `MUXCORE_AUDIT_PATH` | Audit log file path (JSONL) | `/var/log/muxcore/audit.jsonl` |

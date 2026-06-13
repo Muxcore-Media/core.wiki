@@ -211,6 +211,37 @@ When a node dies:
 
 ---
 
+## mTLS and Certificate Management
+
+When running with mutual TLS, core acts as an internal certificate authority:
+
+- **CA auto-generates** on first start in `~/.muxcore/ca/` (`ca.crt` + `ca.key`, both `0600` permissions)
+- **Core-spawned modules** get auto-issued certificates via `--muxcore-tls-cert` and `--muxcore-tls-key`
+- **External modules** use the `BootstrapRegister` RPC with a one-time token
+- **Cluster nodes** receive the encrypted CA key in the `JoinResponse`
+
+Enable mTLS in production:
+
+```bash
+export MUXCORE_GRPC_MTLS_ENABLED=true
+export MUXCORE_GRPC_CA_CERT_DIR=/etc/muxcore/ca
+```
+
+Or in `muxcore.json`:
+
+```json
+{
+  "grpc": {
+    "mtls_enabled": true,
+    "ca_cert_dir": "/etc/muxcore/ca"
+  }
+}
+```
+
+See [Module TLS Authentication](Module-TLS-Authentication) for the full architecture.
+
+---
+
 ## Module Deployment (Multi-Machine)
 
 Modules run as separate containers or binaries, connecting to whichever core instance is closest:

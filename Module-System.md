@@ -61,11 +61,21 @@ conn, _ := grpc.NewClient(*meshAddr, grpc.WithTransportCredentials(insecure.NewC
 regClient := modulev1.NewModuleRegistrationClient(conn)
 
 info := mod.Info()
-infoJSON, _ := json.Marshal(info)
 
 resp, _ := regClient.Register(context.Background(), &modulev1.RegisterRequest{
     ModuleId: *moduleID,
-    InfoJson: infoJSON,
+    ModuleInfo: &modulev1.ModuleInfo{
+        Id:             info.ID,
+        Name:           info.Name,
+        Version:        info.Version,
+        Roles:          info.Roles,
+        Description:    info.Description,
+        Author:         info.Author,
+        Capabilities:   info.Capabilities,
+        DependsOn:      info.DependsOn,
+        MinCoreVersion: info.MinCoreVersion,
+        HttpAddr:       info.HTTPAddr,
+    },
     MeshAddr: *meshAddr,
 })
 // resp.MeshAddr  → use for all other gRPC services
@@ -112,19 +122,29 @@ dependents, err := reg.DependencyGraph("storage-local")
 
 ---
 
-## The Sidecar Bridge — Five gRPC Services
+## The Sidecar Bridge — gRPC Services
 
-Module binaries communicate with core entirely through gRPC. All five services are served on the same gRPC port (default `:9090`):
+Module binaries communicate with core entirely through gRPC. Module-facing services and admin services are served on the same gRPC port (default `:9090`):
+
+### Module Services
 
 | Service | Proto | Key RPCs |
 |---------|-------|----------|
-| `ModuleRegistration` | `module/v1/` | `Register()` returns `mesh_addr`, `Unregister()` at shutdown |
-| `DiscoveryService` | `discovery/v1/` | `FindByCapability()`, `FindByRole()`, `Resolve()` |
+| `ModuleRegistration` | `module/v1/` | `Register()`, `Unregister()`, `BootstrapRegister()` |
+| `DiscoveryService` | `discovery/v1/` | `FindByCapability()`, `FindByRole()`, `Resolve()`, `ListAll()` |
 | `StorageService` | `storage/v1/` | `Put()` / `Get()` (streaming), `Delete()`, `Stat()`, `List()`, `Capabilities()` |
 | `EventService` | `events/v1/` | `Publish()`, `Subscribe()`, `Request()` |
 | `ModuleMesh` | `mesh/v1/` | `Call()`, `StreamCall()` |
 
-These five replace the old in-process `Fabric` struct. Same philosophy, gRPC transport.
+### Admin Services
+
+| Service | Proto | Key RPCs |
+|---------|-------|----------|
+| `SpoolService` | `spool/v1/` | `ListSpools()`, `ListTags()`, `FetchTag()`, `DeployTag()` |
+| `ModuleLifecycleService` | `lifecycle/v1/` | `ListModules()`, `SpawnModule()`, `StopModule()`, `RestartModule()` |
+| `AuditService` | `audit/v1/` | `Query()`, `Export()`, `VerifyChain()`, `Log()` |
+
+These replace the old in-process `Fabric` struct. Same philosophy, gRPC transport.
 
 ---
 
@@ -316,12 +336,13 @@ These modules provide platform-level services that other modules depend on.
 | **Workflow Engine** | `"workflow.engine"` | `WorkflowEngine` |
 | **Publish Policy** | `"publish.policy"` | `PublishPolicyProvider` |
 
-### UI & API
+### UI & API / Media Admin
 
-| Module Type | Role | What It Does |
-|-------------|------|-------------|
-| **UI Module** | `"ui"` | Register HTTP handlers for a user interface |
-| **API Module** | `"api"` | Register HTTP handlers for a REST API |
+| Module Type | Capability | What It Does | Contract Repo |
+|-------------|-----------|-------------|---------------|
+| **UI Module** | `"ui"` | Register HTTP handlers for a user interface | (custom) |
+| **API Module** | `"api"` | Register HTTP handlers for a REST API | (custom) |
+| **Media Library** | `"media.library"` | Provides media browsing, search, metadata editing, and artwork management to the admin UI via a standard gRPC service | `contracts-media-admin` |
 
 ---
 

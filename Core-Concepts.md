@@ -265,36 +265,37 @@ Any module can subscribe to cluster membership changes via `DiscoveryService.Wat
 ## The Fabric at a Glance
 
 ```
-                    ┌──────────────────────┐
-                    │     Admin UI          │
-                    │  (HTMX + Go templates)│
-                    └──────────┬───────────┘
-                               │
-                    ┌──────────▼───────────┐
-                    │    API Gateway        │
-                    │  (REST + OpenAPI)     │
-                    └──────────┬───────────┘
-                               │
-          ┌────────────────────┼────────────────────┐
-          │                    │                    │
-   ┌──────▼──────┐    ┌───────▼───────┐    ┌───────▼──────┐
-   │  Event Bus  │    │   Registry    │    │  Scheduler   │
-   │ (signals)   │    │(thread dir)   │    │ (tasks)      │
-   └──────┬──────┘    └───────┬───────┘    └───────┬──────┘
-          │                    │                    │
-          └────────────────────┼────────────────────┘
-                               │
-                    ┌──────────▼───────────┐
-                    │   Modules (threads)   │
-                    │                       │
-                    │  Downloaders          │
-                    │  Media Managers       │
-                    │  Playback Providers   │
-                    │  Transcoders          │
-                    │  Storage Backends     │
-                    │  Notification Senders │
-                    │  ... and more         │
-                    └───────────────────────┘
+                     ┌───────────────────────────┐
+                     │      gRPC Services         │
+                     │  ModuleReg │ Discovery     │
+                     │  Storage │ Events │ Mesh   │
+                     │  Spool │ Lifecycle │ Audit │
+                     └────────────┬──────────────┘
+                                  │
+          ┌───────────────────────┼───────────────────────┐
+          │                       │                       │
+   ┌──────▼──────┐       ┌───────▼───────┐       ┌───────▼──────┐
+   │  Event Bus  │       │   Registry    │       │   Storage    │
+   │ (signals)   │       │(module dir)   │       │  Orchestrator│
+   └──────┬──────┘       └───────┬───────┘       └───────┬──────┘
+          │                      │                       │
+          └──────────────────────┼───────────────────────┘
+                                 │
+                     ┌───────────▼───────────────┐
+                     │   Sidecar Module Manager   │
+                     │  Spawn → Verify → Monitor  │
+                     │                            │
+                     │  ┌──────────────────────┐  │
+                     │  │  Modules (threads)   │  │
+                     │  │  Downloaders         │  │
+                     │  │  Media Managers      │  │
+                     │  │  Playback Providers  │  │
+                     │  │  Transcoders         │  │
+                     │  │  Storage Backends    │  │
+                     │  │  Notification Senders│  │
+                     │  │  ... and more        │  │
+                     │  └──────────────────────┘  │
+                     └────────────────────────────┘
 ```
 
 ---

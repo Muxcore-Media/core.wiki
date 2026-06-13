@@ -1,6 +1,6 @@
 # Architecture
 
-**How MuxCore is built under the hood.** This page covers the bootstrap sequence, the five gRPC services that modules use, the sidecar binary pattern, and how the cluster heartbeat protocol works.
+**How MuxCore is built under the hood.** This page covers the bootstrap sequence, the eight gRPC services (five for modules, three for admin), the sidecar binary pattern, and how the cluster heartbeat protocol works.
 
 ---
 
@@ -20,20 +20,22 @@ When `muxcored` starts, here's what happens in order:
 9.  Configure gRPC server: TLS, auth interceptor, keepalive enforcement
 10. Register gRPC services: ModuleRegistration, Discovery, Events, Health, Storage, Mesh
 11. Create module registry
-12. Wire admin handler → /admin/* endpoints registered on HTTP server
-13. Create HTTP API server (TLS + HSTS + security headers + trace middleware)
-14. Create storage orchestrator → discover storage + cache modules
-15. Configure audit logger (JSONL file with hash chain, or no-op)
-16. Discover capability enforcement from registry: call.policy → mesh/storage, publish.policy → event bus. Deny-by-default when no module provides a policy.
-17. Register core self-health probes (event bus, discovery, storage, audit)
-18. If --tag specified: fetch tag from spool → resolve modules → verify checksums → spawn
-19. Set health checker combining core probes + module state
-20. Start HTTP server on :8080
-21. Start gRPC server on :9090
-22. Auto-join seed nodes (TLS required)
-23. Start heartbeat loop (10s interval, carries module list + cluster term)
-24. Start SIGHUP config-reload goroutine
-25. Wait for shutdown signal
+12. Create HTTP API server (TLS + HSTS + security headers + trace middleware)
+13. Create storage orchestrator → discover storage + cache modules
+14. Configure audit logger (JSONL file with hash chain, or no-op)
+15. Register admin gRPC services: SpoolService, ModuleLifecycleService, AuditService
+16. Wire capability enforcement: call.policy → mesh/storage, publish.policy → event bus. Deny-by-default when no module provides a policy.
+17. Load modules from spool tag: fetch tag → resolve → verify checksums → spawn sidecars
+18. Init all modules (dependency-respecting order via Registry.StartupOrder)
+19. Start all modules
+20. Register core self-health probes (event bus, discovery, storage, audit)
+21. Set health checker combining core probes + module state
+22. Start HTTP server on :8080
+23. Start gRPC server on :9090
+24. Auto-join seed nodes (TLS required) — cluster CA distributed in JoinResponse
+25. Start heartbeat loop (10s interval, carries module list + cluster term)
+26. Start SIGHUP config-reload goroutine
+27. Wait for shutdown signal
 
 Shutdown sequence (graceful):
 1.  srv.Drain(15s)      — HTTP: stop new connections, drain in-flight
@@ -54,10 +56,10 @@ Shutdown sequence (graceful):
 │  │ :8080    │  │  :9090   │  │  Bus      │  │  Registry │  │
 │  └────┬─────┘  └────┬─────┘  └─────┬─────┘  └─────┬─────┘  │
 │       │             │              │               │        │
-│  ┌────┴─────────────┴──────────────┴───────────────┴────┐   │
-│  │                    Fabric                              │   │
-│  │  Registry │ EventBus │ Routes │ Storage │ Mesh │ Audit │   │
-│  │  Cluster=nil  WorkerPool=nil                          │   │
+  │  ┌────┴─────────────┴──────────────┴───────────────┴────┐   │
+│  │            Eight gRPC Services                          │   │
+│  │  ModuleReg │ Discovery │ Storage │ Events │ Mesh      │   │
+│  │  SpoolSvc  │ Lifecycle │ Audit                         │   │
 │  └───────────────────────────────────────────────────────┘   │
 │                                                              │
 │  ┌──────────┐  ┌────────────┐  ┌───────────────┐            │
@@ -72,17 +74,27 @@ Shutdown sequence (graceful):
 └─────────────────────────────────────────────────────────────┘
 ```
 
-## The Five gRPC Services
+## The Eight gRPC Services
 
-Sidecar modules communicate with core entirely through gRPC. All five services are served on the same port (default `:9090`):
+Modules communicate with core entirely through gRPC. Five services serve module-to-core communication. Three administrative services support runtime management. All eight are served on the same port (default `:9090`):
+
+### Module Services
 
 | Service | Proto Package | Key RPCs |
 |---------|--------------|----------|
-| **ModuleRegistration** | `muxcore.module.v1` | `Register()` — returns `mesh_addr`, `Unregister()` at shutdown |
-| **DiscoveryService** | `muxcore.discovery.v1` | `FindByCapability()`, `FindByRole()`, `Resolve()`, `Members()`, `Watch()`, `Join()` |
+| **ModuleRegistration** | `muxcore.module.v1` | `Register()`, `Unregister()`, `BootstrapRegister()` |
+| **DiscoveryService** | `muxcore.discovery.v1` | `FindByCapability()`, `FindByRole()`, `Resolve()`, `ListAll()`, `Members()`, `Watch()`, `Join()` |
 | **StorageService** | `muxcore.storage.v1` | `Put()` / `Get()` (streaming), `Delete()`, `Stat()`, `List()`, `Capabilities()` |
 | **EventService** | `muxcore.events.v1` | `Publish()`, `Subscribe()` (streaming), `Request()` |
 | **ModuleMesh** | `muxcore.mesh.v1` | `Call()`, `StreamCall()` |
+
+### Admin Services
+
+| Service | Proto Package | Key RPCs |
+|---------|--------------|----------|
+| **SpoolService** | `muxcore.spool.v1` | `ListSpools()`, `ListTags()`, `FetchTag()`, `DeployTag()` |
+| **ModuleLifecycleService** | `muxcore.lifecycle.v1` | `ListModules()`, `SpawnModule()`, `StopModule()`, `RestartModule()` |
+| **AuditService** | `muxcore.audit.v1` | `Query()`, `Export()`, `VerifyChain()`, `Log()` |
 
 These replace the old in-process `Fabric` struct for module access. Same philosophy, gRPC transport.
 
@@ -90,34 +102,19 @@ These replace the old in-process `Fabric` struct for module access. Same philoso
 
 ```
 proto/muxcore/
-├── module/v1/registration.proto
-├── discovery/v1/discovery.proto
-├── storage/v1/storage.proto
-├── events/v1/events.proto
-├── mesh/v1/module.proto
-└── health/v1/health.proto
+├── module/v1/registration.proto      ← ModuleRegistration + BootstrapRegister
+├── discovery/v1/discovery.proto      ← Discovery + ListAll
+├── storage/v1/storage.proto          ← StorageService
+├── events/v1/events.proto            ← EventService
+├── mesh/v1/module.proto              ← ModuleMesh
+├── health/v1/health.proto            ← Health service
+├── spool/v1/spool.proto              ← SpoolService (admin)
+├── lifecycle/v1/lifecycle.proto      ← ModuleLifecycleService (admin)
+├── audit/v1/audit.proto              ← AuditService (admin)
+└── ...                               ← Infrastructure service protos (auth, secrets, etc.)
 ```
 
 Generated Go code lives in `proto/gen/muxcore/<service>/v1/`.
-
-## The Fabric Struct
-
-The `Fabric` struct (`pkg/contracts/module.go:96`) is what core passes to in-process modules:
-
-```go
-type Fabric struct {
-    Registry   Registry           // Module discovery, startup ordering
-    EventBus   EventBus           // Pub/sub messaging
-    Routes     Routes             // HTTP handler registration
-    Cluster    Cluster            // nil — cluster module not yet implemented
-    Storage    StorageProvider    // Storage orchestrator
-    WorkerPool WorkerPool         // nil — worker pool not yet implemented
-    Audit      AuditLogger        // Audit logging
-    Mesh       ModuleMeshClient   // gRPC mesh for inter-module calls
-}
-```
-
-Sidecar modules don't receive a `Fabric`. They use the five gRPC services instead.
 
 ## Service Discovery
 
