@@ -1,6 +1,6 @@
 # Admin API (gRPC Services)
 
-**Runtime management services for admin tools.** Core exposes three gRPC services for querying and controlling modules, spools, and audit logs. These are intended for the `admin-ui` module, the `muxcorectl` CLI, and other management tooling.
+**Runtime management services for admin tools.** Core exposes three gRPC services for querying and controlling modules, spools, and audit logs. These are used by `admin-ui` today; a future `muxcorectl` CLI (or any gRPC client) can use the same APIs.
 
 All three services are registered on the same gRPC port (default `:9090`) alongside the existing module-facing services.
 
@@ -27,7 +27,7 @@ Runtime management of spool configurations and tag-based module deployment. Use 
   "tag_name": "media-stack",
   "spool_url": "https://github.com/Muxcore-Media/spool",
   "results": [
-    {"module_id": "downloader-qbittorrent", "spawned": true, "already_running": false, "error": ""},
+    {"module_id": "downloader-native-torrent", "spawned": true, "already_running": false, "error": ""},
     {"module_id": "media-movies", "spawned": false, "already_running": true, "error": ""}
   ],
   "total": 2,
@@ -59,13 +59,13 @@ Runtime control over individual module lifecycle — inspect, spawn, stop, and r
 {
   "modules": [
     {
-      "module_id": "downloader-qbittorrent",
-      "name": "qBittorrent Downloader",
+      "module_id": "downloader-native-torrent",
+      "name": "Native Torrent Downloader",
       "version": "1.0.2",
       "state": "running",
       "health_error": "",
-      "capabilities": ["downloader.torrent", "downloader.qbittorrent"],
-      "repo": "https://github.com/Muxcore-Media/downloader-qbittorrent",
+      "capabilities": ["downloader.torrent", "downloader.native.torrent"],
+      "repo": "https://github.com/Muxcore-Media/downloader-native-torrent",
       "node_id": "muxcore-127.0.0.1:9090",
       "restart_policy": "on-failure",
       "uptime_seconds": 86400

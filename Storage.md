@@ -51,7 +51,7 @@ type StorageProvider interface {
 }
 ```
 
-Every storage backend implements this. Local filesystem, S3, Backblaze B2, Ceph — they all look the same to modules.
+Every storage backend implements this. Today core ships a **local filesystem** provider; additional backends (S3, Ceph, etc.) arrive as modules when available.
 
 ### Layer 2: The Orchestrator
 
@@ -134,26 +134,20 @@ for _, cap := range caps {
 
 ## Storage Providers
 
-### Filesystem
-- **Local** — direct disk access, all capabilities
-- **SMB / NFS** — network mounts, limited capabilities
-- **WebDAV** — HTTP-based file access
+### Shipped
+- **Local filesystem** — direct disk access via core's storage orchestrator
 
-### Object Storage
+### Planned (module-backed)
+- **SMB / NFS / WebDAV** — network mounts
 - **S3** — AWS S3, MinIO, Cloudflare R2, Backblaze B2, Wasabi
-- **GCS** — Google Cloud Storage
-- **Azure Blob** — Azure Storage
-
-### Distributed
-- **Ceph** (RADOS)
-- **SeaweedFS**
-- **Longhorn**
+- **GCS / Azure Blob**
+- **Ceph / SeaweedFS / Longhorn**
 
 ---
 
-## Storage Overlays (Middleware)
+## Storage Overlays (Planned)
 
-The most powerful feature: storage backends that wrap other backends, adding capabilities transparently:
+Middleware backends that wrap other backends, adding capabilities transparently:
 
 ```
 Encryption Layer     ← encrypts before writing
@@ -167,7 +161,7 @@ Replication Layer    ← writes to multiple backends
 S3 Provider          ← actual storage
 ```
 
-Available overlays:
+Planned overlays:
 - **Encryption** — encrypt data at rest
 - **Compression** — transparent compression
 - **Deduplication** — block-level dedup
@@ -177,9 +171,9 @@ Available overlays:
 
 ---
 
-## Storage Policies
+## Storage Policies (Planned)
 
-Route objects based on rules:
+Route objects based on rules (not shipped as a live policy engine yet):
 
 ```yaml
 rules:
@@ -207,7 +201,7 @@ rules:
 
 ---
 
-## Storage Scenarios
+## Storage Scenarios (Target Architecture)
 
 ### Hot/Cold Tiering
 
@@ -217,7 +211,7 @@ This year's media → HDD array (warm)
 Archive → S3 Glacier (cold)
 ```
 
-Media automatically moves between tiers based on access patterns.
+Media automatically moves between tiers based on access patterns (planned).
 
 ### Distributed Transcoding
 

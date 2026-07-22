@@ -54,13 +54,13 @@ In Go, two interfaces with identical method sets but different package paths are
 
 ```go
 // Module A imports the canonical contract
-import "github.com/Muxcore-Media/contracts-media"
-var lib media.MediaLibrary
+import "github.com/Muxcore-Media/contracts-downloader"
+var dl downloader.Downloader
 
 // Module B implements an identical interface from a different repo
-import "github.com/some-dev/contracts-media"
-// Module B's MediaLibrary is a DIFFERENT type than Module A's
-// Type assertion lib = moduleB.(media.MediaLibrary) FAILS
+import "github.com/some-dev/contracts-downloader"
+// Module B's Downloader is a DIFFERENT type than Module A's
+// Type assertion fails even if method sets match
 ```
 
 This is Go's nominal type system — type identity is `package_path + name`, not structure.
@@ -75,17 +75,16 @@ When core imports a module (via `--tag`), the module manager runs the **contract
 4. **Reject.** If methods differ, the import fails with a detailed mismatch report
 
 ```
-Third-party: github.com/some-dev/contracts-media v1.2.0
-Canonical:   github.com/Muxcore-Media/contracts-media v1.0.0
+Third-party: github.com/some-dev/contracts-downloader v1.2.0
+Canonical:   github.com/Muxcore-Media/contracts-downloader v1.0.0
 
-Interface "MediaLibrary":
-  - Both have: Add, Remove, Get, List, Search
+Interface "Downloader":
   - Method signatures match structurally ✓
 
-→ go mod edit -replace github.com/some-dev/contracts-media=github.com/Muxcore-Media/contracts-media@v1.0.0
+→ go mod edit -replace github.com/some-dev/contracts-downloader=github.com/Muxcore-Media/contracts-downloader@v1.0.0
 ```
 
-After reconciliation, `go.mod replace` directives normalize all contract imports to canonical paths. Compile-time type safety is preserved — every module agrees on the same `MediaLibrary` type.
+After reconciliation, `go.mod replace` directives normalize all contract imports to canonical paths.
 
 ### Declaring Contracts in muxcore.json
 
@@ -127,19 +126,17 @@ Modules importing from this repo get the canonical type directly. The Go compile
 
 ## Canonical Contract Registry
 
-The reconciler maintains a registry mapping interface names to canonical repos. Interface names are checked in Go source via `Canonical("MediaLibrary")`.
+The reconciler maintains a registry mapping interface names to canonical repos (`contracts-reconciler/reconciler/canonical.go`).
+
+**Published today:**
 
 | Interface | Canonical Repo |
-|-----------|---------------|
-| `MediaLibrary` | `github.com/Muxcore-Media/contracts-media` |
-| `Downloader` | `github.com/Muxcore-Media/contracts-downloader` |
+|-----------|----------------|
+| `Downloader` / related | `github.com/Muxcore-Media/contracts-downloader` |
 | `Indexer` | `github.com/Muxcore-Media/contracts-indexer` |
-| `MetadataProvider` | `github.com/Muxcore-Media/contracts-metadata` |
-| `Transcoder` | `github.com/Muxcore-Media/contracts-transcoder` |
-| `Playback` | `github.com/Muxcore-Media/contracts-playback` |
-| ... | ... |
+| Media admin seam | `github.com/Muxcore-Media/contracts-media-admin` |
 
-The full registry is maintained in the `contracts-reconciler` repo's `canonical.go`.
+Other entries in the reconciler registry (e.g. historical `contracts-media`, `contracts-playback`) are reserved names — those repos are not published yet. Prefer published packages or in-module interfaces until they exist.
 
 ---
 
@@ -159,7 +156,7 @@ Core exposes the `SpoolService` gRPC service for runtime management of spools an
 ### Example: Deploy a Tag at Runtime
 
 ```bash
-# Using muxcorectl (or any gRPC client):
+# Using admin-ui, grpcurl, or any gRPC client (muxcorectl planned):
 # Call DeployTag to load the "media-stack" tag without restarting core
 ```
 
@@ -181,7 +178,7 @@ The `DeployTag` response reports per-module results:
 {
   "tag_name": "media-stack",
   "results": [
-    {"module_id": "downloader-qbittorrent", "spawned": true, "already_running": false},
+    {"module_id": "downloader-native-torrent", "spawned": true, "already_running": false},
     {"module_id": "media-movies", "spawned": false, "already_running": true}
   ],
   "spawned": 1,

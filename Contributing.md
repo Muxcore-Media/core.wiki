@@ -79,7 +79,7 @@ Before adding a new contract to `pkg/contracts/`:
 
 ### Module Contributions
 
-Modules are standalone binaries, not compile-time imports. See [Writing Modules](Writing-Modules) for the sidecar pattern. Reference implementation: [downloader-qbittorrent](https://github.com/Muxcore-Media/downloader-qbittorrent).
+Modules are standalone binaries, not compile-time imports. See [Writing Modules](Writing-Modules) for the sidecar pattern. Reference implementation: [downloader-native-torrent](https://github.com/Muxcore-Media/downloader-native-torrent).
 
 ---
 

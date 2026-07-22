@@ -53,7 +53,7 @@ muxcored --tag default
 
 # Or — start core bare, connect modules manually
 muxcored
-./downloader-qbittorrent --muxcore-mesh-addr :9090 --muxcore-module-id downloader-qbittorrent
+./downloader-native-torrent --muxcore-mesh-addr :9090 --muxcore-module-id downloader-native-torrent
 ```
 
 ### Configuration
@@ -252,11 +252,11 @@ services:
   muxcore:
     image: muxcore-media/core:latest
 
-  downloader-qbittorrent:
-    image: muxcore-media/downloader-qbittorrent:latest
+  downloader-native-torrent:
+    image: muxcore-media/downloader-native-torrent:latest
     command:
       - --muxcore-mesh-addr=muxcore:9090
-      - --muxcore-module-id=downloader-qbittorrent
+      - --muxcore-module-id=downloader-native-torrent
 
   transcoder-ffmpeg:
     image: muxcore-media/transcoder-ffmpeg:latest

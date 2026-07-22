@@ -40,7 +40,8 @@ Defined in their respective `contracts-*` repos:
 - `download.started`, `download.progress`, `download.completed`, `download.failed` — contracts-downloader
 - `transcode.started`, `transcode.completed` — contracts-transcoder
 - `media.imported`, `media.deleted` — contracts-media
-- `workflow.step.started`, `workflow.step.completed`, `workflow.step.failed` — contracts-workflow
+- `tapestry.step.started`, `tapestry.step.completed`, `tapestry.step.failed` — workflow engine (`pkg/contracts/workflow.go`)
+- `tapestry.started`, `tapestry.completed`, `tapestry.failed`, `tapestry.cancelled`, `tapestry.paused`, `tapestry.resumed`
 
 ---
 
@@ -57,7 +58,7 @@ payload, _ := json.Marshal(dl.DownloadCompletedPayload{
 
 bus.Publish(ctx, contracts.Event{
     Type:    dl.EventDownloadCompleted,
-    Source:  "downloader-qbittorrent",
+    Source:  "downloader-native-torrent",
     Payload: payload,
 })
 ```

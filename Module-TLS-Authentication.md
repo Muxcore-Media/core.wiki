@@ -9,7 +9,7 @@
 MuxCore runs a lightweight internal CA (`CertAuthority` in `internal/grpcmesh/certauth.go`) that is **not** a full PKI — there is no CRL or OCSP support. The CA:
 
 - Auto-generates on first start (no user setup required)
-- Stores files in `<data-dir>/ca/` (`ca.crt` and `ca.key`, both `0600` permissions)
+- Stores files in the CA directory (`ca.crt` and `ca.key`, key at `0600`)
 - Has a 10-year validity period
 - Issues module certificates with 365-day validity
 - Uses ECDSA P-256 keys
@@ -17,12 +17,12 @@ MuxCore runs a lightweight internal CA (`CertAuthority` in `internal/grpcmesh/ce
 ### File Layout
 
 ```
-<data-dir>/muxcore/ca/
-├── ca.crt          ← CA certificate (PEM, world-readable)
-└── ca.key          ← CA private key (PEM, 0600, keep secret)
+~/.muxcore/ca/          ← default (override with MUXCORE_GRPC_CA_CERT_DIR / grpc.ca_cert_dir)
+├── ca.crt              ← CA certificate (PEM)
+└── ca.key              ← CA private key (PEM, 0600, keep secret)
 ```
 
-Default `<data-dir>` is `~/.muxcore/`. Override with `MUXCORE_GRPC_CA_CERT_DIR`.
+Default directory is `~/.muxcore/ca`. Override with `MUXCORE_GRPC_CA_CERT_DIR`.
 
 ---
 
@@ -49,7 +49,7 @@ External modules (not spawned by core — running in separate containers or on d
 4. Core validates the token (format, expiry, single-use, module ID match) and returns a signed certificate + key + CA cert
 5. The module reconnects with mTLS using the received credentials
 
-**Token format:** `mct_<version>_<moduleID>_<hex>` (e.g., `mct_1_downloader-qbittorrent_a1b2c3...`)
+**Token format:** `mct_<version>_<moduleID>_<hex>` (e.g., `mct_1_downloader-native-torrent_a1b2c3...`)
 
 **Token properties:**
 - Single-use (consumed after validation)

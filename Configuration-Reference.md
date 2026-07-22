@@ -119,8 +119,8 @@ Per-operation timeout for storage provider calls. A hung provider cannot block c
     "path": "/var/log/muxcore/audit.jsonl"
   },
   "modules": {
-    "downloader-qbittorrent": {
-      "qbittorrent_url": "http://localhost:8080",
+    "downloader-native-torrent": {
+      "listen_addr": "http://localhost:8080",
       "poll_interval_seconds": 30
     }
   }
@@ -138,9 +138,14 @@ All environment variables override their corresponding config file keys. Variabl
 | Variable | Config Key | Default |
 |----------|-----------|---------|
 | `MUXCORE_CONFIG` | (config path) | `muxcore.json` |
-| `MUXCORE_ADDR` | `server.addr` | `:8080` |
-| `MUXCORE_TLS_CERT` | `server.cert_file` | `""` |
-| `MUXCORE_TLS_KEY` | `server.key_file` | `""` |
+| `MUXCORE_SERVER_ADDR` | `server.addr` | `:8080` |
+| `MUXCORE_ADDR` | `server.addr` | deprecated alias for `MUXCORE_SERVER_ADDR` |
+| `MUXCORE_SERVER_TLS_CERT` | `server.cert_file` | `""` |
+| `MUXCORE_TLS_CERT` | `server.cert_file` | deprecated alias |
+| `MUXCORE_SERVER_TLS_KEY` | `server.key_file` | `""` |
+| `MUXCORE_TLS_KEY` | `server.key_file` | deprecated alias |
+| `MUXCORE_SERVER_READ_TIMEOUT` | `server.read_timeout` | (seconds) |
+| `MUXCORE_SERVER_WRITE_TIMEOUT` | `server.write_timeout` | (seconds) |
 
 ### gRPC
 
@@ -176,6 +181,12 @@ All environment variables override their corresponding config file keys. Variabl
 | Variable | Config Key | Default |
 |----------|-----------|---------|
 | `MUXCORE_AUDIT_PATH` | `audit.path` | `""` (disabled) |
+
+### Spool
+
+| Variable | Config Key | Default |
+|----------|-----------|---------|
+| `MUXCORE_SPOOL_ALLOWED_HOSTS` | `spool.allowed_hosts` | `""` (comma-separated host allowlist for spool URLs) |
 
 ### Event Bus
 
@@ -293,8 +304,8 @@ The `modules` map in `muxcore.json` passes arbitrary configuration to individual
 ```json
 {
   "modules": {
-    "downloader-qbittorrent": {
-      "qbittorrent_url": "http://192.168.1.50:8080",
+    "downloader-native-torrent": {
+      "listen_addr": "http://192.168.1.50:8080",
       "username": "admin",
       "poll_interval_seconds": 30
     },

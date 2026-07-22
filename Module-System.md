@@ -36,7 +36,7 @@ Register → Init → Start → Running → Stopping → Stopped
 | **Stopping** | Module is shutting down |
 | **Stopped** | Module has cleanly shut down |
 
-A module becomes **Degraded** when it depends on an external service that isn't available. For example, if a downloader module needs qBittorrent and it's unreachable, the module starts in degraded state.
+A module becomes **Degraded** when it depends on an external service that isn't available. For example, if a metadata module cannot reach TMDB, it starts in degraded state.
 
 ---
 
@@ -47,7 +47,7 @@ Modules are standalone binaries that connect to core's gRPC mesh. The registrati
 ```
 Module binary starts with:
   --muxcore-mesh-addr localhost:9090
-  --muxcore-module-id downloader-qbittorrent
+  --muxcore-module-id downloader-native-torrent
 
 1. Dial core's gRPC mesh
 2. Call ModuleRegistration.Register() RPC
@@ -175,7 +175,7 @@ Capabilities are fine-grained tags that describe what a module can do.
 ### By ID (direct)
 
 ```go
-resp, _ := disc.Resolve(ctx, &discoveryv1.ResolveRequest{ModuleId: "downloader-qbittorrent"})
+resp, _ := disc.Resolve(ctx, &discoveryv1.ResolveRequest{ModuleId: "downloader-native-torrent"})
 ```
 
 ### Storage Operations
@@ -196,7 +196,7 @@ events := eventsv1.NewEventServiceClient(conn)
 events.Publish(ctx, &eventsv1.PublishRequest{
     Event: &eventsv1.Event{
         Type:    "download.completed",
-        Source:  "downloader-qbittorrent",
+        Source:  "downloader-native-torrent",
         Payload: jsonPayload,
     },
 })
@@ -225,7 +225,7 @@ For third-party modules using their own contract repos, the **contracts-reconcil
 
 ## Services Discovered at Runtime
 
-Infrastructure services are discovered at runtime via `DiscoveryService.FindByCapability()`. Core provides nothing beyond the five gRPC services — everything else is optional and module-provided.
+Infrastructure services are discovered at runtime via `DiscoveryService.FindByCapability()`. Core exposes module mesh services (`Discovery`, `Storage`, `Event`, `ModuleMesh`, `ModuleRegistration`) plus `Health` and admin services (`Spool`, `ModuleLifecycle`, `Audit`). Everything else is optional and module-provided (except core built-ins such as WorkerPool, DeadLetter, Retry, Idempotency, and EventStore).
 
 ### Complete Service Discovery Table
 
@@ -278,24 +278,14 @@ These modules provide platform-level services that other modules depend on.
 
 ### Media Capabilities
 
-| Module Type | Role | Domain Contract Repo |
-|-------------|------|---------------------|
+| Module Type | Role / Capability | Domain Contract |
+|-------------|-------------------|-----------------|
 | **Downloader** | `"downloader"` | `contracts-downloader` |
 | **Indexer** | `"indexer"` | `contracts-indexer` |
-| **Media Manager** | `"media_manager"` | `contracts-media` |
-| **Playback Provider** | `"playback"` | `contracts-playback` |
-| **Transcoder** | `"transcoder"` | `contracts-transcoder` |
-| **Metadata Provider** | `"metadata"` | `contracts-metadata` |
-| **Artwork Provider** | `"artwork"` | `contracts-artwork` |
-| **Content Provider** | `"content"` | `contracts-content` |
-| **Discovery Provider** | `"discovery"` | `contracts-discovery` |
-| **Quality Decider** | `"quality"` | `contracts-quality` |
-| **Media Info** | `"mediainfo"` | `contracts-mediainfo` |
-| **Resolver** | `"resolver"` | `contracts-resolver` |
-| **Notification** | `"notification"` | `contracts-notification` |
-| **Import List** | `"importlist"` | `contracts-importlist` |
-| **Tag Provider** | `"tag"` | `contracts-tag` |
-| **File Watcher** | `"filewatcher"` | `contracts-filewatcher` |
+| **Media Library (admin)** | `"media.library"` | `contracts-media-admin` |
+| **Other media roles** | (module-defined) | May use local interfaces or future `contracts-*` packages |
+
+Media managers (`media-movies`, `media-tvshows`), playback, transcoder, metadata, and related modules exist in the workspace; not every type has a published standalone contract repo yet.
 
 ### Storage
 

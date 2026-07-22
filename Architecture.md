@@ -1,6 +1,6 @@
 # Architecture
 
-**How MuxCore is built under the hood.** This page covers the bootstrap sequence, the eight gRPC services (five for modules, three for admin), the sidecar binary pattern, and how the cluster heartbeat protocol works.
+**How MuxCore is built under the hood.** This page covers the bootstrap sequence, gRPC services (module mesh + Health + admin), the sidecar binary pattern, and how the cluster heartbeat protocol works.
 
 ---
 
@@ -19,10 +19,10 @@ When `muxcored` starts, here's what happens in order:
 8.  Load TLS credentials (or disable with MUXCORE_INSECURE_DISABLE_TLS)
 9.  Configure gRPC server: TLS, auth interceptor, keepalive enforcement
 10. Register gRPC services: ModuleRegistration, Discovery, Events, Health, Storage, Mesh
-11. Create module registry
+11. Create module registry + built-in WorkerPool (`core.workerpool`)
 12. Create HTTP API server (TLS + HSTS + security headers + trace middleware)
 13. Create storage orchestrator → discover storage + cache modules
-14. Configure audit logger (JSONL file with hash chain, or no-op)
+14. Configure audit logger (JSONL file with hash chain, or no-op); wire core built-ins (retry, idempotency, dead letter, event store)
 15. Register admin gRPC services: SpoolService, ModuleLifecycleService, AuditService
 16. Wire capability enforcement: call.policy → mesh/storage, publish.policy → event bus. Deny-by-default when no module provides a policy.
 17. Load modules from spool tag: fetch tag → resolve → verify checksums → spawn sidecars
@@ -159,7 +159,7 @@ Modules are standalone binaries, not compile-time imports. Core spawns them as c
 5. Respond to SIGTERM/SIGINT for graceful shutdown
 6. Call `ModuleRegistration.Unregister()` on exit
 
-Reference implementation: [downloader-qbittorrent](https://github.com/Muxcore-Media/downloader-qbittorrent)
+Reference implementation: [downloader-native-torrent](https://github.com/Muxcore-Media/downloader-native-torrent)
 
 ## Cluster Heartbeat Protocol
 
@@ -179,7 +179,7 @@ MuxCore uses **deterministic rank-based election**. Every surviving node indepen
 2. Each election increments the **term** — a monotonically increasing counter
 3. Terms propagate via gRPC metadata on all Heartbeat and Join calls
 4. When a node receives a heartbeat with a higher term, it updates its view and re-runs election
-5. The leader's responsibilities: authoritative cluster ID, eviction authority (planned)
+5. The leader's responsibilities: authoritative cluster ID, orphan module resurrection. (Eviction of dead peers runs independently on every node.)
 
 Node IDs are set from `"muxcore-" + grpc.addr` at boot, which is deterministic per address.
 
@@ -189,7 +189,7 @@ When a node dies:
 1. Surviving nodes evict it after 30s heartbeat timeout
 2. If the evicted node was the leader, re-election runs automatically
 3. Mesh stops routing calls to the dead node's modules
-4. Node's modules stop (WorkerPool-based failover planned for pre-1.0)
+4. Leader may resurrect orphaned tag modules on a surviving node; departed-node worker tasks are marked failed (redistribution planned)
 
 ### Cluster Events
 
@@ -264,10 +264,10 @@ kill -HUP $(pidof muxcored)
 
 **Safe changes** (applied immediately without restart):
 - Log level and format
-- Audit log path
 - Seed node list
 
 **Unsafe changes** (logged as warnings; require restart):
+- Audit log path
 - Server or gRPC listen addresses
 - TLS certificate/key files
 - Database or cache URLs
@@ -275,10 +275,10 @@ kill -HUP $(pidof muxcored)
 
 ## Admin Tooling
 
-Core does **not** ship a built-in admin UI. Admin functionality is delivered by optional modules:
+Core does **not** ship a built-in admin UI. Admin functionality is delivered by optional tooling:
 
-- **`admin-ui` module** (planned) — web dashboard served as a registered HTTP module. Discovers `SettingsProvider`, `AuditLogger`, and `Authorizer` modules to build its UI. CSRF protection lives in the module, not core.
-- **`muxcorectl` CLI** (planned) — talks directly to core's gRPC services (`DiscoveryService`, `StorageService`, `EventService`, `HealthService`). No HTTP required.
+- **`admin-ui`** (shipped) — web dashboard (standalone client on the default spool tag). Uses core gRPC admin/discovery services and discovers `SettingsProvider`, `AuditLogger`, and `Authorizer` capabilities. CSRF protection lives in the UI, not core.
+- **`muxcorectl` CLI** (planned) — will talk directly to core's gRPC services. Not a working CLI yet; use `admin-ui` or any gRPC client.
 
 Core provides the data seams modules consume: `MembersSnapshot()`, `SubscriberStats()`, `ProviderInfo()`, `IsLeader()`, `Term()`, and the full gRPC service suite. The `SettingsProvider` contract in `pkg/contracts/settings.go` is the hook for modules to expose their configuration to admin tooling.
 
@@ -311,10 +311,10 @@ Before starting any subsystem, core verifies:
 |-------|-----------------|
 | `module_cache_writable` | `~/.muxcore/modules/` exists and is writable |
 | `audit_log_dir_writable` | Audit log parent directory is writable |
-| `cosign_pub_readable` | `cosign.pub` exists and is readable for spool verification |
-| `go_version_match` | Go runtime version matches expected major.minor |
+| `cosign_pub_readable` | `cosign.pub` exists and is readable for spool verification (**warning** if missing) |
+| `go_version_match` | Go runtime version matches expected major.minor (**warning** on mismatch) |
 
-Fatal check failures abort startup with a clear error message. Warnings are logged and startup continues.
+Writable module-cache / audit-dir failures are fatal and abort startup. Cosign and Go-version mismatches warn and continue.
 
 ## Next Steps
 

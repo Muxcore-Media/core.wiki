@@ -81,9 +81,9 @@ Modules need permission to talk to each other. A downloader shouldn't be able to
 
 ```go
 // Module declares who it is
-ctx = contracts.WithCallerID(ctx, "downloader-qbittorrent")
+ctx = contracts.WithCallerID(ctx, "downloader-native-torrent")
 
-// Mesh client checks: "can downloader-qbittorrent call GetUsers on auth-local?"
+// Mesh client checks: "can downloader-native-torrent call GetUsers on auth-local?"
 result, err := meshv1.NewModuleMeshClient(conn).Call(ctx, &meshv1.CallRequest{TargetModule:  "auth-local", "GetUsers", payload)
 // → Denied. Downloaders can't access user management.
 ```
@@ -99,7 +99,7 @@ Every significant action is recorded:
 ```
 [2026-05-26 14:32:01] user:ender action:media.request resource:"The Terminator" trace:abc123
 [2026-05-26 14:32:05] system action:workflow.started resource:movie-request trace:abc123
-[2026-05-26 14:32:45] module:downloader-qbittorrent action:download.started resource:torrent:xyz trace:abc123
+[2026-05-26 14:32:45] module:downloader-native-torrent action:download.started resource:torrent:xyz trace:abc123
 [2026-05-26 15:45:12] module:media-movies action:library.item.added resource:"The Terminator" trace:abc123
 ```
 
@@ -160,7 +160,7 @@ Client cannot set X-Forwarded-For when connecting directly — it's ignored unle
 
 ### WAL and Audit Integrity
 
-The WAL and audit log now fsync every write to ensure durability on crash. The WAL also syncs on segment rotation. This prevents data loss in the event of a kernel panic or power loss.
+The audit logger fsyncs each entry by default. The event WAL exposes `Flush` / `Sync` / `FlushSync` APIs and syncs on segment rotation; it does not fsync on every individual event write unless callers flush.
 
 ### Health Endpoint Hardening
 
@@ -230,13 +230,13 @@ ep.RotateKey(ctx)            // new key for future encryptions, old key still wo
 
 ### Secrets Management
 
-API keys and passwords are never in environment variables or config files. A secrets module handles them:
+Prefer a secrets module over putting API keys in config or env. Core still accepts some env overlays (e.g. `MUXCORE_DATABASE_URL`) for bootstrap; production credentials should live in a `SecretsProvider` module:
 
 ```go
 secrets.Get(ctx, "jackett_api_key")    // not os.Getenv("JACKETT_API_KEY")
 ```
 
-Supported backends: environment variables (development), Vault (production), encrypted files.
+Supported module backends today include encrypted files (`secrets-file`). Vault and similar backends are planned.
 
 ### Data Redaction
 

@@ -2,7 +2,7 @@
 
 **Workflows (tapestries) are MuxCore's killer feature.** They're multi-step automation pipelines that coordinate many modules to accomplish a goal — like acquiring a movie from request to notification — without hardcoding any step.
 
-> **⚠️ Contract-defined, not yet implemented.** The WorkflowEngine interface is defined in `pkg/contracts/workflow.go`, but no runtime implementation ships with core. The Scheduler contract handles cron-style tasks today. Workflow orchestration requires a module that implements the WorkflowEngine contract.
+> **⚠️ Module-implemented, not built into core.** The `WorkflowEngine` interface lives in `pkg/contracts/workflow.go`. The **`workflow-tapestry`** module implements it (optional on the default spool tag). Cron-style scheduling is separate (`scheduler-cron` / Scheduler contract).
 
 ---
 
@@ -35,60 +35,40 @@ id: movie-request
 name: "Movie Request Pipeline"
 steps:
   - name: metadata-lookup
-    handler: metadata-tmdb
+    handler:
+      kind: module
+      ref: metadata-tmdb
     retry: 3
     timeout: 30
 
   - name: indexer-search
-    handler: indexer-prowlarr
+    handler:
+      kind: capability
+      ref: indexer
     retry: 2
     timeout: 60
     depends_on: [metadata-lookup]
 
   - name: download
-    handler: downloader-qbittorrent
+    handler:
+      kind: module
+      ref: downloader-native-torrent
     retry: 1
     timeout: 0       # no timeout — downloads can take hours
     depends_on: [indexer-search]
 
-  - name: verify
-    handler: verifier-builtin
-    retry: 3
-    timeout: 300
-    depends_on: [download]
-
-  - name: extract
-    handler: extractor-unpackerr
-    retry: 2
-    timeout: 600
-    depends_on: [verify]
-
-  - name: analyze
-    handler: analyzer-builtin
-    retry: 1
-    timeout: 120
-    depends_on: [extract]
-
-  - name: transcode
-    handler: transcoder-ffmpeg
-    retry: 1
-    timeout: 3600
-    depends_on: [analyze]
-
-  - name: subtitles
-    handler: content-subtitle
-    retry: 2
-    timeout: 120
-    depends_on: [transcode]
-
   - name: library-import
-    handler: media-movies
+    handler:
+      kind: module
+      ref: media-movies
     retry: 1
     timeout: 60
-    depends_on: [subtitles]
+    depends_on: [download]
 
   - name: notify
-    handler: notifier-discord
+    handler:
+      kind: capability
+      ref: notification
     retry: 2
     timeout: 10
     depends_on: [library-import]
@@ -124,7 +104,7 @@ Step 1: metadata-tmdb → looks up movie details
     ↓ success
 Step 2: indexer-prowlarr → searches for releases
     ↓ success  
-Step 3: downloader-qbittorrent → starts download, waits for completion
+Step 3: downloader-native-torrent → starts download, waits for completion
     ↓ success
 Step 4: verifier-builtin → checks file integrity
     ↓ success
@@ -290,27 +270,27 @@ User adds an anime series
 ```go
 // Defined in pkg/contracts/workflow.go
 type WorkflowEngine interface {
-    RegisterDefinition(ctx context.Context, def TapestryDefinition) error
-    RemoveDefinition(ctx context.Context, name string) error
-    GetDefinition(ctx context.Context, name string) (*TapestryDefinition, error)
+    RegisterDefinition(ctx context.Context, definition TapestryDefinition) error
+    RemoveDefinition(ctx context.Context, definitionID string) error
+    GetDefinition(ctx context.Context, definitionID string) (*TapestryDefinition, error)
     ListDefinitions(ctx context.Context) ([]TapestryDefinition, error)
-    Run(ctx context.Context, name string, params map[string]any) (string, error)
+    Run(ctx context.Context, definitionID string, input map[string]any) (string, error)
     Status(ctx context.Context, runID string) (*TapestryRun, error)
     Cancel(ctx context.Context, runID string) error
     Pause(ctx context.Context, runID string) error
     Resume(ctx context.Context, runID string) error
-    ListRuns(ctx context.Context, filter TapestryRunFilter) ([]TapestryRun, error)
+    ListRuns(ctx context.Context, filter *TapestryRunFilter) ([]TapestryRun, error)
 }
 ```
 
 Key types:
-- **TapestryDefinition** — the workflow template (name, steps, metadata)
-- **TapestryStep** — a single step with handler, retry, timeout, depends_on, input_mapping
+- **TapestryDefinition** — the workflow template (ID, steps, metadata)
+- **TapestryStep** — a single step with `StepHandler{Kind,Ref}`, retry, timeout, depends_on, input_mapping
 - **TapestryRun** — a running instance with status, step results, start/end times
 - **StepResult** — output of a completed step, passed to dependent steps
-- **TapestryRunFilter** — filter by status, definition name, time range
+- **TapestryRunFilter** — filter by status and/or definition ID
 
-Discovered via `FindByCapability("workflow.engine")`. If no engine module is registered, the Scheduler contract handles cron-style tasks independently.
+Discovered via `FindByCapability("workflow.engine")`. The `workflow-tapestry` module implements this. If no engine module is registered, the Scheduler contract still handles cron-style tasks independently.
 
 ---
 

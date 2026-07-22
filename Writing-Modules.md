@@ -7,7 +7,7 @@
 ## Before You Start
 
 You need:
-- Go 1.21 or later
+- Go 1.26 or later (matches current core `go.mod`)
 - A GitHub account (to publish the module)
 - Understanding of [Core Concepts](Core-Concepts) and the [Module System](Module-System)
 - A running MuxCore instance (`muxcored`) for testing
@@ -31,7 +31,7 @@ my-module/
 └── muxcore.json           ← marketplace metadata
 ```
 
-Reference implementation: [downloader-qbittorrent](https://github.com/Muxcore-Media/downloader-qbittorrent).
+Reference implementation: [downloader-native-torrent](https://github.com/Muxcore-Media/downloader-native-torrent).
 
 ---
 
@@ -72,13 +72,13 @@ func NewModule(moduleID, meshAddr string, conn *grpc.ClientConn) *Module {
 
 func (m *Module) Info() contracts.ModuleInfo {
     return contracts.ModuleInfo{
-        ID:           "downloader-qbittorrent",
-        Name:         "qBittorrent Downloader",
+        ID:           "downloader-native-torrent",
+        Name:         "Native Torrent Downloader",
         Version:      "1.0.0",
         Roles:        []string{"downloader"},
-        Description:  "Bridges MuxCore to qBittorrent via its Web API",
+        Description:  "Native BitTorrent engine for MuxCore",
         Author:       "MuxCore",
-        Capabilities: []string{"downloader.torrent", "downloader.qbittorrent"},
+        Capabilities: []string{"downloader.torrent", "downloader.native.torrent"},
         Contracts: []contracts.ContractDeclaration{
             {
                 Repo:      "github.com/Muxcore-Media/contracts-downloader",
@@ -288,7 +288,7 @@ for _, mod := range resp.Modules {
 resp, _ := disc.FindByCapability(ctx, &discoveryv1.FindByCapabilityRequest{Capability: "secrets"})
 
 // Direct resolve
-resp, _ := disc.Resolve(ctx, &discoveryv1.ResolveRequest{ModuleId: "downloader-qbittorrent"})
+resp, _ := disc.Resolve(ctx, &discoveryv1.ResolveRequest{ModuleId: "downloader-native-torrent"})
 ```
 
 ---
@@ -371,12 +371,12 @@ import dl "github.com/Muxcore-Media/contracts-downloader"
 
 func (m *Module) Add(ctx context.Context, task dl.DownloadTask) (string, error) {
     // task.MagnetURI, task.TorrentURL, task.Meta carry download details
-    // Bridge to external download client (qBittorrent, usenet, etc.)
+    // Add torrent via magnet / torrent bytes and track progress
     return downloadID, nil
 }
 ```
 
-See [downloader-qbittorrent](https://github.com/Muxcore-Media/downloader-qbittorrent) for a complete reference implementation — it bridges MuxCore to qBittorrent's Web API, polls torrent state, emits events, and streams files.
+See [downloader-native-torrent](https://github.com/Muxcore-Media/downloader-native-torrent) for a complete reference implementation — native torrent engine, event emission, and file streaming.
 
 ### Storage Provider Module
 
@@ -515,10 +515,11 @@ go build -o my-module ./cmd/module
 ```yaml
 # docker-compose.test.yml
 services:
-  qbittorrent:
-    image: linuxserver/qbittorrent:latest
-    ports: ["8083:8080"]
-    volumes: ["./testdata/downloads:/downloads"]
+  muxcored:
+    image: muxcore-media/core:latest
+    environment:
+      - MUXCORE_INSECURE_DISABLE_TLS=true
+    ports: ["8080:8080", "9090:9090"]
 ```
 
 ---
@@ -548,4 +549,4 @@ Before publishing:
 - [Contracts Reference](Contracts) — every interface in detail
 - [Module System](Module-System) — all module types and discovery
 - [Event System](Event-System) — how modules communicate through events
-- [downloader-qbittorrent](https://github.com/Muxcore-Media/downloader-qbittorrent) — complete reference implementation
+- [downloader-native-torrent](https://github.com/Muxcore-Media/downloader-native-torrent) — complete reference implementation

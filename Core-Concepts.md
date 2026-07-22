@@ -50,7 +50,7 @@ MuxCore replaces the separate programs with a **single platform** where everythi
 
 Instead of six programs that barely know about each other, you have one platform where every module can see what every other module is doing. A download finishes → the media manager imports it → the transcoder optimizes it → notification goes out. All without hardcoded paths or fragile integrations.
 
-> **⚠️ Beta software notice:** MuxCore is pre-1.0 beta software under active development. Some features described on this page — particularly automated module failover and task redistribution — are architecturally designed but not yet implemented. The WorkerPool service is nil in the current build. When a node dies, its modules stop until the node recovers. Automated recovery is planned for pre-1.0.
+> **⚠️ Beta software notice:** MuxCore is pre-1.0 beta software under active development. Core ships a built-in WorkerPool (`core.workerpool`). When a node dies, the **leader** can resurrect orphaned modules from the spool tag cache (`ResurrectOrphan`). **Task redistribution** across surviving workers is not implemented yet — departed-node tasks are marked failed.
 
 ---
 
@@ -132,13 +132,13 @@ Core has no catalog of roles. A module can declare `"vr180_processor"` and other
 Everything specific to a media type lives in a **contract repository** — an independent, versioned package that defines interfaces:
 
 ```
-github.com/Muxcore-Media/contracts-downloader   → Downloader, DownloadTask
-github.com/Muxcore-Media/contracts-playback     → Playback, StreamSource
-github.com/Muxcore-Media/contracts-media        → MediaLibrary, MediaObject
-github.com/Muxcore-Media/contracts-transcoder   → TranscodeProfile, Transcoder
+github.com/Muxcore-Media/contracts-downloader    → Downloader, DownloadTask
+github.com/Muxcore-Media/contracts-indexer       → Indexer / search types
+github.com/Muxcore-Media/contracts-media-admin   → MediaAdminService (admin UI seam)
+github.com/Muxcore-Media/contracts-reconciler    → Structural contract reconciliation
 ```
 
-Core imports **none** of these. Modules import the ones they need. When streaming needs a new interface, `contracts-playback` gets updated — core stays untouched.
+Core also defines fabric contracts (including `WorkflowEngine`) in `pkg/contracts/`. Core imports **none** of the domain `contracts-*` repos. Modules import the ones they need. When a domain needs a new interface, that contract repo is updated — core stays untouched.
 
 ### Pattern 5: Contract Declarations
 
@@ -151,8 +151,8 @@ func (m *Module) Info() ModuleInfo {
         Name: "Apple Music Provider",
         Roles: []string{"playback", "media_manager"},
         Contracts: []ContractDeclaration{
-            {Repo: "contracts-playback", Version: "v1.0.0", Interface: "StreamSource"},
-            {Repo: "contracts-media",    Version: "v1.0.0", Interface: "MediaLibrary"},
+            {Repo: "contracts-downloader", Version: "v1.0.0", Interface: "Downloader"},
+            {Repo: "contracts-media-admin", Version: "v1.0.0", Interface: "MediaAdminService"},
         },
     }
 }
@@ -216,7 +216,7 @@ Module-to-module calls are protected by policy — modules declare who they are,
 
 ## Cross-Node Module Tracking
 
-> **⚠️ Beta status:** The heartbeat-based module tracking mechanism described below is implemented and working. However, automated module failover (modules reconnecting to a surviving node when their host dies) depends on WorkerPool, which is not yet implemented (planned for pre-1.0). When a node dies today, its modules stop until the node recovers.
+> **⚠️ Beta status:** Heartbeat-based module tracking is implemented. On node loss, the **leader** may resurrect orphaned tag modules on a surviving node. Modules do not self-reconnect by querying `Members()`. Task redistribution remains unimplemented.
 
 When MuxCore runs as a cluster (multiple core instances across machines), every node tracks which modules are running where. This is what makes the mesh routing work.
 
@@ -237,17 +237,17 @@ When MuxCore runs as a cluster (multiple core instances across machines), every 
 3. Core-1's module list is removed alongside its node entry. The mesh stops routing calls to it.
 4. A `TYPE_NODE_LEFT` cluster event fires, notifying any watchers.
 
-### Module Failover (Planned)
+### Module Failover (Leader Resurrection)
 
-The architecture for automated module failover is designed but not yet implemented:
+When a node leaves the cluster:
 
-1. `transcoder-ffmpeg` detects its gRPC connection to core-1 is broken.
-2. It queries `Members()` on any surviving core to find a new home.
-3. It connects to core-2, calls `Register()`, and resumes operation.
-4. Core-2's next heartbeat advertises `transcoder-ffmpeg` in its module list.
-5. Other modules never notice the failover — they keep calling "transcoder-ffmpeg."
+1. Surviving nodes evict it after the heartbeat timeout; a `TYPE_NODE_LEFT` event fires.
+2. The **leader** looks up orphaned modules that were deployed from a spool tag and still have a cached binary.
+3. The leader calls `ResurrectOrphan` to spawn those modules on the surviving node.
+4. The surviving node's next heartbeat advertises the resurrected module IDs.
+5. Mesh callers keep using the same module ID — they do not need to know a resurrection occurred.
 
-This requires WorkerPool, which is a P0 gap in the current build. For now, modules on a dead node remain stopped until the node recovers.
+Limits: only tag-deployed modules with a usable binary in the tag cache are resurrected. In-flight worker tasks on the departed node are marked failed (not redistributed).
 
 ### Cluster Events
 

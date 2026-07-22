@@ -50,7 +50,8 @@ type EventBus interface {
     Request(ctx context.Context, event Event, timeout time.Duration) (Event, error)
     // SubscribeModule registers a handler tagged with a module identifier
     // for clean lifecycle management via UnsubscribeAll.
-    SubscribeModule(ctx context.Context, moduleID, eventType string, handler EventHandler) error
+    // Returns a cancel func that unsubscribes this handler.
+    SubscribeModule(ctx context.Context, moduleID, eventType string, handler EventHandler) (cancel func(), err error)
     // UnsubscribeAll removes all subscriptions for a given module ID.
     UnsubscribeAll(ctx context.Context, moduleID string) error
 }
@@ -73,13 +74,12 @@ type StorageOrchestrator interface {
     List(ctx context.Context, prefix string) ([]ObjectInfo, error)
     Stream(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error)
     CapabilityCheck(ctx context.Context, key string) ([]string, error)
-    ProviderCount() int
 }
 ```
 
 ### Cluster — Multi-Machine Membership
 
-**What it does:** Track which machines are in the cluster, who's the leader. Nil in single-node mode.
+**What it does:** Track which machines are in the cluster, who's the leader. Always started by core (including single-node deployments).
 
 **How to get it:** Via `DiscoveryService` cluster RPCs
 
@@ -92,16 +92,16 @@ type Cluster interface {
     LocalNode() NodeInfo
     Events() <-chan ClusterEvent
     Health(ctx context.Context) error
-    FindNodesByLabel(label, value string) []NodeInfo
-    FindNodesByModule(moduleID string) []NodeInfo
+    FindNodesByLabel(ctx context.Context, label, value string) []NodeInfo
+    FindNodesByModule(ctx context.Context, moduleID string) []NodeInfo
 }
 ```
 
 ### WorkerPool — Distributed Tasks
 
-**What it does:** Schedule work across multiple machines. Submit a task, it lands on an available worker.
+**What it does:** Schedule work across workers. Submit a task, it lands on an available worker.
 
-**How to get it:** Via worker pool module (discovered by capability)
+**How to get it:** Core registers a built-in `core.workerpool`. Optional modules (e.g. `worker-pool-memory`) may also advertise the capability.
 
 ```go
 type WorkerPool interface {
@@ -728,27 +728,16 @@ regClient.Register(ctx, &modulev1.RegisterRequest{
 
 ## Domain Contracts
 
-Domain contracts live in separate versioned repos under `github.com/Muxcore-Media/contracts-*`. Core imports none of them. These define media-specific types:
+Domain contracts live in separate versioned repos under `github.com/Muxcore-Media/contracts-*`. Core imports none of them (workflow types for tapestries live in core `pkg/contracts/workflow.go`).
 
-| Repo | What It Defines |
-|------|----------------|
-| `contracts-media` | `MediaObject`, `MediaLibrary`, `MediaFilter`, `MediaType` |
-| `contracts-downloader` | `DownloadTask`, `Downloader`, `DownloadRouter` |
-| `contracts-playback` | `PlaybackSession`, `Playback`, `StreamSource` |
-| `contracts-indexer` | `IndexerResult`, `SearchQuery`, `Indexer` |
-| `contracts-transcoder` | `TranscodeProfile`, `TranscodeJob`, `Transcoder` |
-| `contracts-workflow` | `WorkflowDefinition`, `WorkflowEngine` |
-| `contracts-metadata` | `MetadataResult`, `MetadataProvider` |
-| `contracts-artwork` | `ArtworkCandidate`, `ArtworkProvider` |
-| `contracts-content` | `ContentCandidate`, `SupplementaryContentProvider` |
-| `contracts-discovery` | `DiscoveryItem`, `MediaDiscovery` |
-| `contracts-quality` | `QualityProfile`, `ReleaseDecider`, `FormatMatcher` |
-| `contracts-mediainfo` | `MediaInfo`, `MediaInfoProvider` |
-| `contracts-resolver` | `ResolveResult`, `MediaResolver` |
-| `contracts-notification` | `Notification`, `NotificationProvider` |
-| `contracts-importlist` | `ImportListItem`, `ImportListProvider` |
-| `contracts-tag` | `Tag`, `TagProvider` |
-| `contracts-filewatcher` | `FileEvent`, `FileWatcher` |
+| Repo | What it defines |
+|------|-----------------|
+| `contracts-downloader` | `DownloadTask`, `Downloader`, and related types |
+| `contracts-indexer` | Indexer / search types |
+| `contracts-media-admin` | Media admin gRPC / admin UI seam |
+| `contracts-reconciler` | Structural contract reconciliation |
+
+Additional domain packages may appear as media modules land; do not assume a repo exists until it is published.
 
 ---
 

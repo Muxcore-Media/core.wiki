@@ -122,7 +122,7 @@ Arbitrary key-value configuration passed to individual modules:
 ```json
 {
   "modules": {
-    "downloader-qbittorrent": {
+    "downloader-native-torrent": {
       "url": "http://localhost:8080",
       "username": "admin"
     }
