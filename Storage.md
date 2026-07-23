@@ -71,6 +71,8 @@ type StorageOrchestrator interface {
     Move(ctx, src, dst string) error
     Stream(ctx, key string, offset, length int64) (io.ReadCloser, error)
     CapabilityCheck(ctx, key string) ([]string, error)
+    Promote(ctx, key string) error
+    Relegate(ctx, key string) error
     // ...
 }
 ```
@@ -171,33 +173,50 @@ Planned overlays:
 
 ---
 
-## Storage Policies (Planned)
+## Storage Policies
 
-Route objects based on rules (not shipped as a live policy engine yet):
+Programmatic routing is live: the orchestrator evaluates ordered `RoutingPolicy` rules (first match wins) via `AddPolicy` / `SetPolicies`. Put placement matches on object **prefix** and/or **label** metadata; **age_days** rules apply only to background migration (relegate), not Put. Core loads `storage.policies` from config at startup (`PoliciesFromConfig`).
 
-```yaml
-rules:
-  - media_type: movie
-    min_quality: 2160p
-    provider: fast-nvme         # 4K movies on fast storage
-
-  - media_type: movie
-    max_quality: 1080p
-    provider: hdd-pool          # lower quality on bulk storage
-
-  - media_type: music
-    provider: ssd-pool          # music is small, keep it fast
-
-  - age_days: 365
-    provider: glacier            # year-old media goes to cold storage
-
-  - label: transcoding-temp
-    provider: local-ssd          # temp files on local SSD
-
-  - label: backup
-    providers: [local-zfs, remote-s3]
-    replication: true            # backups go everywhere
+```go
+orch.AddPolicy(storage.RoutingPolicy{
+    Name:     "hot",
+    Prefix:   "hot/",
+    Provider: "fast-nvme",
+})
+orch.AddPolicy(storage.RoutingPolicy{
+    Name:     "archive",
+    AgeDays:  365,
+    Tier:     contracts.StorageTierCold,
+})
 ```
+
+Config shape (`storage.policies` in core config JSON):
+
+```json
+{
+  "storage": {
+    "policies": [
+      {
+        "name": "temp",
+        "match": { "label": "transcoding-temp" },
+        "provider": "local-ssd"
+      },
+      {
+        "name": "hot-prefix",
+        "match": { "prefix": "hot/" },
+        "provider": "fast-nvme"
+      },
+      {
+        "name": "cold-age",
+        "match": { "age_days": 365 },
+        "tier": "cold"
+      }
+    ]
+  }
+}
+```
+
+**Still in progress:** declarative `media_type` / quality-based YAML rules (the aspirational media-aware policy language). Until that lands, route by prefix/label/age as above.
 
 ---
 

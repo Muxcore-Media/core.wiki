@@ -83,7 +83,7 @@ func (m *Module) Info() contracts.ModuleInfo {
             {
                 Repo:      "github.com/Muxcore-Media/contracts-downloader",
                 Version:   "v1.0.0",
-                Interface: "Downloader",
+                Interface: "DownloaderService",
             },
         },
         DependsOn: []string{},
@@ -264,7 +264,7 @@ Create `muxcore.json` in the repo root:
   "roles": ["example"],
   "capabilities": ["example.basic"],
   "contracts": [
-    {"repo": "github.com/Muxcore-Media/contracts-downloader", "version": "v1.0.0", "interface": "Downloader"}
+    {"repo": "github.com/Muxcore-Media/contracts-downloader", "version": "v1.0.0", "interface": "DownloaderService"}
   ]
 }
 ```
@@ -354,7 +354,7 @@ For request/response patterns, use the `ModuleMesh`:
 ```go
 mesh := meshv1.NewModuleMeshClient(conn)
 resp, _ := mesh.Call(ctx, &meshv1.CallRequest{
-    TargetModule: "transcoder-ffmpeg",
+    TargetModule: "media-transcoder",
     Method:       "Status",
     Payload:      jsonPayload,
 })
@@ -366,17 +366,25 @@ resp, _ := mesh.Call(ctx, &meshv1.CallRequest{
 
 ### Downloader Module
 
-```go
-import dl "github.com/Muxcore-Media/contracts-downloader"
+Implement and register the shared gRPC service from `contracts-downloader`:
 
-func (m *Module) Add(ctx context.Context, task dl.DownloadTask) (string, error) {
-    // task.MagnetURI, task.TorrentURL, task.Meta carry download details
-    // Add torrent via magnet / torrent bytes and track progress
-    return downloadID, nil
+```go
+import (
+    cdlv1 "github.com/Muxcore-Media/contracts-downloader/muxcore/downloader/v1"
+)
+
+// Register on the module gRPC server:
+cdlv1.RegisterDownloaderServiceServer(grpcSrv, &contractsServer{m: m})
+
+func (s *contractsServer) AddTorrent(ctx context.Context, req *cdlv1.AddTorrentRequest) (*cdlv1.AddTorrentResponse, error) {
+    // req.TorrentUrl, req.SavePath, req.Category, req.Paused
+    return &cdlv1.AddTorrentResponse{TorrentId: id, Name: name, InfoHash: hash}, nil
 }
 ```
 
-See [downloader-native-torrent](https://github.com/Muxcore-Media/downloader-native-torrent) for a complete reference implementation — native torrent engine, event emission, and file streaming.
+Callers discover capability `"downloader"` (impl IDs like `downloader.native.torrent`) and dial `DownloaderServiceClient`.
+
+See [downloader-native-torrent](https://github.com/Muxcore-Media/downloader-native-torrent) for a complete reference implementation — native torrent engine, `DownloaderService` adapter, and event emission.
 
 ### Storage Provider Module
 

@@ -93,7 +93,7 @@ Modules can declare dependencies on other modules via the `DependsOn` field in `
 ```go
 func (m *Module) Info() contracts.ModuleInfo {
     return contracts.ModuleInfo{
-        ID:        "transcoder-ffmpeg",
+        ID:        "media-transcoder",
         Name:      "FFmpeg Transcoder",
         DependsOn: []string{"storage-local", "cache-redis"},
     }
@@ -106,7 +106,7 @@ Core uses `Registry.StartupOrder()` to compute a dependency-respecting module in
 
 ```go
 order, err := reg.StartupOrder()
-// Returns ["storage-local", "cache-redis", "transcoder-ffmpeg", ...]
+// Returns ["storage-local", "cache-redis", "media-transcoder", ...]
 ```
 
 Cyclic dependencies are detected and return an error.
@@ -117,7 +117,7 @@ Cyclic dependencies are detected and return an error.
 
 ```go
 dependents, err := reg.DependencyGraph("storage-local")
-// Returns ["transcoder-ffmpeg", "media-movies", ...]
+// Returns ["media-transcoder", "media-movies", ...]
 ```
 
 ---
@@ -207,7 +207,7 @@ events.Publish(ctx, &eventsv1.PublishRequest{
 ```go
 mesh := meshv1.NewModuleMeshClient(conn)
 resp, _ := mesh.Call(ctx, &meshv1.CallRequest{
-    TargetModule: "transcoder-ffmpeg",
+    TargetModule: "media-transcoder",
     Method:       "Status",
     Payload:      jsonPayload,
 })
@@ -217,7 +217,7 @@ resp, _ := mesh.Call(ctx, &meshv1.CallRequest{
 
 ## Contracts and Type Safety
 
-Module binaries communicate via protobuf on the wire, but they share the same Go contract interfaces through the canonical `contracts-*` repos. A downloader module that imports `github.com/Muxcore-Media/contracts-downloader` gets the same `DownloadTask`, `DownloadInfo`, and `Downloader` interface types that a media manager module imports.
+Module binaries communicate via protobuf on the wire. Domain contracts ship as gRPC services in the canonical `contracts-*` repos. A downloader module that registers `DownloaderService` from `github.com/Muxcore-Media/contracts-downloader` exposes the same RPCs a media manager dials via `DownloaderServiceClient` (capability `"downloader"`; impl IDs like `downloader.native.torrent`).
 
 For third-party modules using their own contract repos, the **contracts-reconciler** handles structural compatibility checking and `go.mod replace` directives at import time.
 
@@ -281,7 +281,7 @@ These modules provide platform-level services that other modules depend on.
 | Module Type | Role / Capability | Domain Contract |
 |-------------|-------------------|-----------------|
 | **Downloader** | `"downloader"` | `contracts-downloader` |
-| **Indexer** | `"indexer"` | `contracts-indexer` |
+| **Indexer** | `"indexer"` | `contracts-indexer` — many modules may advertise this; callers (e.g. `media-automation`) fan out `Search` across all of them. A single module may still aggregate many sites via `ListIndexers`. |
 | **Media Library (admin)** | `"media.library"` | `contracts-media-admin` |
 | **Other media roles** | (module-defined) | May use local interfaces or future `contracts-*` packages |
 

@@ -74,6 +74,8 @@ type StorageOrchestrator interface {
     List(ctx context.Context, prefix string) ([]ObjectInfo, error)
     Stream(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error)
     CapabilityCheck(ctx context.Context, key string) ([]string, error)
+    Promote(ctx context.Context, key string) error
+    Relegate(ctx context.Context, key string) error
 }
 ```
 
@@ -101,7 +103,7 @@ type Cluster interface {
 
 **What it does:** Schedule work across workers. Submit a task, it lands on an available worker.
 
-**How to get it:** Core registers a built-in `core.workerpool`. Optional modules (e.g. `worker-pool-memory`) may also advertise the capability.
+**How to get it:** Core registers a built-in `core.workerpool`. The optional `worker-pool-memory` module also advertises the capability but is **deprecated** / superseded by the built-in.
 
 ```go
 type WorkerPool interface {
@@ -612,6 +614,8 @@ type TieredProvider interface {
 
 ### Scheduler — Task Scheduling
 
+**Module-only** — core has no built-in Scheduler. Discover via capability `"scheduler"` (reference impl: `scheduler-cron`).
+
 ```go
 type Scheduler interface {
     Schedule(ctx context.Context, task SchedulerTask) (string, error)
@@ -732,7 +736,7 @@ Domain contracts live in separate versioned repos under `github.com/Muxcore-Medi
 
 | Repo | What it defines |
 |------|-----------------|
-| `contracts-downloader` | `DownloadTask`, `Downloader`, and related types |
+| `contracts-downloader` | gRPC `DownloaderService` (`AddTorrent`, `GetTorrent`, `ListTorrents`, …) |
 | `contracts-indexer` | Indexer / search types |
 | `contracts-media-admin` | Media admin gRPC / admin UI seam |
 | `contracts-reconciler` | Structural contract reconciliation |
@@ -794,7 +798,7 @@ Third-party modules declare their contract usage in `muxcore.json`:
     {
       "repo": "github.com/my-org/contracts-downloader",
       "version": "v2.0.0",
-      "interface": "Downloader"
+      "interface": "DownloaderService"
     }
   ]
 }

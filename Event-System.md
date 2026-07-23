@@ -36,10 +36,12 @@ Event types use dotted naming: `domain.action`. Core defines infrastructure even
 
 ### Domain Events
 
-Defined in their respective `contracts-*` repos:
-- `download.started`, `download.progress`, `download.completed`, `download.failed` — contracts-downloader
-- `transcode.started`, `transcode.completed` — contracts-transcoder
-- `media.imported`, `media.deleted` — contracts-media
+Media/download event type constants live in core `pkg/contracts` (e.g. `media_events.go`). Examples:
+
+- `download.started`, `download.completed`, `download.failed` — published by downloader modules (e.g. `downloader-native-torrent`); there is no `download.progress` bus event today
+- `media.movie.added` / `.removed` / `.updated` / `.file_added` / `.file_removed`
+- `media.tv.added` / `.removed` / `.updated` / `.episode_file_added` / `.episode_file_removed`
+- `media.file.imported`, `media.download.dispatched`
 - `tapestry.step.started`, `tapestry.step.completed`, `tapestry.step.failed` — workflow engine (`pkg/contracts/workflow.go`)
 - `tapestry.started`, `tapestry.completed`, `tapestry.failed`, `tapestry.cancelled`, `tapestry.paused`, `tapestry.resumed`
 
@@ -48,16 +50,17 @@ Defined in their respective `contracts-*` repos:
 ## Publishing Events
 
 ```go
-import "github.com/Muxcore-Media/contracts-downloader"
+import "github.com/Muxcore-Media/core/pkg/contracts"
 
-payload, _ := json.Marshal(dl.DownloadCompletedPayload{
-    DownloadID: id,
-    Title:      "The Terminator",
-    FileSize:   72 * 1024 * 1024 * 1024,
+payload, _ := json.Marshal(contracts.DownloadEventPayload{
+    ID:       id,
+    Name:     "The Terminator",
+    InfoHash: infoHash,
+    SavePath: savePath,
 })
 
 bus.Publish(ctx, contracts.Event{
-    Type:    dl.EventDownloadCompleted,
+    Type:    contracts.EventDownloadCompleted,
     Source:  "downloader-native-torrent",
     Payload: payload,
 })
@@ -78,15 +81,22 @@ events.Publish(ctx, &eventsv1.PublishRequest{
 
 ### Publish Policy
 
-Event publication is subject to capability-based enforcement. The event bus denies all publication until a `PublishPolicyProvider` module is registered (deny-by-default). The built-in provider checks that the publishing module's declared capabilities include the event type being published.
+Event publication is deny-by-default until a `PublishPolicyProvider` module is registered (capability `"publish.policy"`). The reference module `publish-policy-default` loads YAML rules from `policies.yaml` (override with `PUBLISH_POLICY_FILE`). Each rule matches a `caller` module ID (or `"*"`) against `event_types` globs (`"download.*"`, `"media.*"`, `"*"`). First matching rule wins.
+
+```yaml
+- caller: "downloader-native-torrent"
+  event_types: ["download.*"]
+- caller: "*"
+  event_types: ["module.*", "cluster.*"]
+```
 
 ---
 
 ## Subscribing to Events
 
 ```go
-bus.Subscribe(ctx, dl.EventDownloadCompleted, func(ctx context.Context, event contracts.Event) error {
-    var payload dl.DownloadCompletedPayload
+bus.Subscribe(ctx, contracts.EventDownloadCompleted, func(ctx context.Context, event contracts.Event) error {
+    var payload contracts.DownloadEventPayload
     json.Unmarshal(event.Payload, &payload)
     // Process the download...
     return nil
@@ -100,7 +110,7 @@ Sidecar modules subscribe via gRPC streaming:
 ```go
 events := eventsv1.NewEventServiceClient(conn)
 stream, _ := events.Subscribe(ctx, &eventsv1.SubscribeRequest{
-    EventTypes: []string{"download.completed", "transcode.completed"},
+    EventTypes: []string{"download.completed", "media.file.imported"},
 })
 for {
     event, err := stream.Recv()

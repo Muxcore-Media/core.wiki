@@ -149,14 +149,14 @@ Environment variables: `MUXCORE_TLS_CERT`, `MUXCORE_TLS_KEY`
 
 ### Trusted Proxies
 
-The `X-Forwarded-For` and `X-Real-IP` headers are only trusted from configured proxy CIDR ranges. By default only loopback (127.0.0.0/8, ::1/128) is trusted. This prevents clients from spoofing their IP for rate-limit bypass:
+`X-Forwarded-For` is honored only when the TCP peer (`RemoteAddr`) is in a configured trusted proxy CIDR. By default only loopback (`127.0.0.0/8`, `::1/128`) is trusted. Untrusted peers: XFF is ignored and the client IP is `RemoteAddr`. `X-Real-IP` is not used.
 
 ```
 Client → Internet → Reverse Proxy (10.0.0.1) → MuxCore
                                                 ↑ trusts XFF only from 10.0.0.0/8
 ```
 
-Client cannot set X-Forwarded-For when connecting directly — it's ignored unless RemoteAddr is in a trusted range. Call `srv.SetTrustedProxies([]string{"10.0.0.0/8", "172.16.0.0/12"})` to trust additional proxies.
+Configure via `server.trusted_proxies` in config (CIDR strings), or call `srv.SetTrustedProxies([]string{"10.0.0.0/8", "172.16.0.0/12"})`. Trusted CIDRs should be the immediate reverse-proxy hop(s).
 
 ### WAL and Audit Integrity
 
@@ -220,7 +220,7 @@ Module writes data → Encryption overlay encrypts → Storage backend stores ci
 Module reads data ← Encryption overlay decrypts ← Storage backend returns ciphertext
 ```
 
-The `EncryptionProvider` contract supports envelope encryption with automatic key rotation:
+The `EncryptionProvider` contract supports envelope encryption with key rotation. The `encryption-aesgcm` module implements this with a versioned on-disk keyring: new Encrypt calls use the active key; Decrypt selects the key from the ciphertext prefix (legacy unversioned blobs still decrypt with key id `0`).
 
 ```go
 ep.Encrypt(ctx, plaintext)   // produces self-describing ciphertext

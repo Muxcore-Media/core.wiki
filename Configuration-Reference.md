@@ -29,6 +29,7 @@ Place `muxcore.json` in the working directory, or override the path with `MUXCOR
 | `write_timeout` | int | `15` | Write timeout in seconds |
 | `cert_file` | string | `""` | Path to TLS certificate PEM file |
 | `key_file` | string | `""` | Path to TLS private key PEM file |
+| `trusted_proxies` | []string | loopback (`127.0.0.0/8`, `::1/128`) when empty | CIDRs whose `X-Forwarded-For` is trusted; no env override |
 
 ### `grpc`
 
@@ -157,7 +158,8 @@ All environment variables override their corresponding config file keys. Variabl
 | `MUXCORE_GRPC_MTLS_CA` | `grpc.ca_cert_file` | `""` |
 | `MUXCORE_GRPC_CA_CERT_DIR` | `grpc.ca_cert_dir` | `""` |
 | `MUXCORE_GRPC_SEED_NODES` | `grpc.seed_nodes` | `""` (comma-separated) |
-| `MUXCORE_CLUSTER_JOIN_TOKEN` | `grpc.join_token` | `""` |
+| `MUXCORE_GRPC_JOIN_TOKEN` | `grpc.join_token` | `""` |
+| `MUXCORE_CLUSTER_JOIN_TOKEN` | `grpc.join_token` | fallback if `MUXCORE_GRPC_JOIN_TOKEN` unset |
 | `MUXCORE_INSECURE_DISABLE_TLS` | (behavior flag) | unset |
 
 ### Logging
@@ -309,7 +311,7 @@ The `modules` map in `muxcore.json` passes arbitrary configuration to individual
       "username": "admin",
       "poll_interval_seconds": 30
     },
-    "transcoder-ffmpeg": {
+    "media-transcoder": {
       "gpu": "nvidia",
       "max_concurrent": 2
     }

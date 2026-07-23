@@ -258,11 +258,11 @@ services:
       - --muxcore-mesh-addr=muxcore:9090
       - --muxcore-module-id=downloader-native-torrent
 
-  transcoder-ffmpeg:
-    image: muxcore-media/transcoder-ffmpeg:latest
+  media-transcoder:
+    image: muxcore-media/media-transcoder:latest
     command:
       - --muxcore-mesh-addr=muxcore:9090
-      - --muxcore-module-id=transcoder-ffmpeg
+      - --muxcore-module-id=media-transcoder
     deploy:
       resources:
         reservations:

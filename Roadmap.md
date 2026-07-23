@@ -10,7 +10,7 @@
 
 Core platform (module lifecycle, event bus, gRPC mesh, storage orchestrator, cluster membership + leader election, spool, sidecar manager, admin gRPC, CA/mTLS, config hot-reload, built-in worker pool / retry / idempotency / dead letter / event store) is **deployed and operational**.
 
-Infrastructure contracts are implemented by **modules** (or by core built-ins where noted). Domain media modules for movies, TV, scanning, native torrent, subtitles, and transcoder exist in the workspace. The `admin-ui` dashboard ships on the default spool tag. The `muxcorectl` CLI is still planned.
+Infrastructure contracts are implemented by **modules** (or by core built-ins where noted). Domain media modules for movies, TV, scanning, native torrent, subtitles, and transcoder exist in the workspace. The `admin-ui` dashboard ships on the default spool tag. The `muxcorectl` CLI MVP exists (modules/cluster/events/storage/audit; lifecycle/spool admin deferred).
 
 ---
 
@@ -27,8 +27,8 @@ Infrastructure contracts are implemented by **modules** (or by core built-ins wh
 | CacheProvider | `cache-redis` |
 | RateLimiterProvider | `ratelimit-tokenbucket` |
 | HealthMonitor | `health-monitor` |
-| WorkerPool (also built-in `core.workerpool`) | `worker-pool-memory` |
-| Scheduler | `scheduler-cron` |
+| WorkerPool | Built-in `core.workerpool` (preferred). `worker-pool-memory` is **deprecated** / superseded. |
+| Scheduler (module-only; no core built-in) | `scheduler-cron` |
 | BackupProvider | `backup-local` |
 | MetricsProvider | `metrics-prometheus` |
 | TracingProvider | `tracing-otlp` |
@@ -86,13 +86,13 @@ Shipped as separate repos:
 
 ### In development / planned
 
-- [ ] **muxcorectl** — CLI talking to core gRPC admin services (repo placeholder only today)
+- [x] **muxcorectl** — CLI MVP (`modules list`, `cluster status`, `events tail`, `storage ls`, `audit query`); lifecycle/spool admin deferred
 - [ ] SABnzbd downloader
 - [ ] Debrid downloader (Real-Debrid, AllDebrid)
 - [ ] Music Manager (Lidarr replacement)
 - [ ] OIDC/SSO auth provider
 - [ ] S3/MinIO storage provider
-- [ ] Task redistribution across nodes when a worker dies (today: departed-node tasks are marked failed; leader can resurrect orphaned tag modules)
+- [x] Task redistribution across nodes when a worker dies (departed-node tasks return to Pending for redispatch up to MaxRetries; leader can resurrect orphaned tag modules)
 
 ---
 

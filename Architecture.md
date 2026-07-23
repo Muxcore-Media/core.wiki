@@ -189,7 +189,7 @@ When a node dies:
 1. Surviving nodes evict it after 30s heartbeat timeout
 2. If the evicted node was the leader, re-election runs automatically
 3. Mesh stops routing calls to the dead node's modules
-4. Leader may resurrect orphaned tag modules on a surviving node; departed-node worker tasks are marked failed (redistribution planned)
+4. Leader may resurrect orphaned tag modules on a surviving node; departed-node worker tasks are released to Pending for redispatch (up to `MaxRetries`; exhausted retries fail)
 
 ### Cluster Events
 
@@ -238,7 +238,7 @@ In Go HTTP middleware, the last wrapper applied executes first. The `rebuildChai
 
 ## Proxy Trust
 
-By default, `X-Forwarded-For` and `X-Real-IP` headers are trusted only from loopback addresses (127.0.0.0/8, ::1/128). Use `SetTrustedProxies(cidrs []string)` to configure additional trusted proxy CIDR ranges. This prevents IP spoofing for rate limiting and audit logging.
+`X-Forwarded-For` is trusted only from configured proxy CIDRs (loopback by default: `127.0.0.0/8`, `::1/128`). Untrusted peers: XFF ignored; client IP is `RemoteAddr`. `X-Real-IP` is not used. Configure via `server.trusted_proxies` or `SetTrustedProxies(cidrs []string)`. Trusted CIDRs should name the immediate reverse-proxy hop(s).
 
 ## Configuration Loading
 
@@ -278,7 +278,7 @@ kill -HUP $(pidof muxcored)
 Core does **not** ship a built-in admin UI. Admin functionality is delivered by optional tooling:
 
 - **`admin-ui`** (shipped) — web dashboard (standalone client on the default spool tag). Uses core gRPC admin/discovery services and discovers `SettingsProvider`, `AuditLogger`, and `Authorizer` capabilities. CSRF protection lives in the UI, not core.
-- **`muxcorectl` CLI** (planned) — will talk directly to core's gRPC services. Not a working CLI yet; use `admin-ui` or any gRPC client.
+- **`muxcorectl` CLI** (MVP) — talks to core gRPC for `modules list`, `cluster status`, `events tail`, `storage ls`, `audit query`. Lifecycle and spool admin RPCs are deferred; use `admin-ui` or any gRPC client for those.
 
 Core provides the data seams modules consume: `MembersSnapshot()`, `SubscriberStats()`, `ProviderInfo()`, `IsLeader()`, `Term()`, and the full gRPC service suite. The `SettingsProvider` contract in `pkg/contracts/settings.go` is the hook for modules to expose their configuration to admin tooling.
 

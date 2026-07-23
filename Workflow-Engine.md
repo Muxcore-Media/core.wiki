@@ -112,7 +112,7 @@ Step 5: extractor-unpackerr → unpacks archives
     ↓ success
 Step 6: analyzer-builtin → checks codec, resolution, bitrate
     ↓ success
-Step 7: transcoder-ffmpeg → creates optimized versions
+Step 7: media-transcoder (FFmpeg) → creates optimized versions
     ↓ success
 Step 8: content-subtitle → fetches subtitles
     ↓ success
@@ -126,11 +126,11 @@ Step 10: notifier-discord → sends completion message
 ```
 Step 4: verifier-builtin → FAILS (corrupt download)
     ↓
-Retry 1: wait 5 seconds → FAILS
+Retry 1: wait (exponential backoff) → FAILS
     ↓
-Retry 2: wait 25 seconds → FAILS
+Retry 2: wait (backoff × factor) → FAILS
     ↓
-Retry 3: wait 125 seconds → FAILS
+Retry 3: wait (capped) → FAILS
     ↓
 Tapestry fails → notification sent → manual review
 ```
@@ -139,9 +139,16 @@ Tapestry fails → notification sent → manual review
 
 ## Key Features
 
-### DAG Support
+### Current (`workflow-tapestry`)
 
-Steps declare dependencies with `depends_on`. Steps with no dependencies (or whose dependencies are all satisfied) run in parallel:
+- **DAG waves** — `depends_on` gates readiness; all ready steps in a wave run in bounded parallel (fail-fast on hard failure)
+- **Pause / Cancel gates** — checked at wave boundaries and before each dispatch; Pause waits until Resume; Cancel stops and leaves status `cancelled`
+- **Retries with exponential backoff** — `step.retry` max re-attempts; delay `base × 2^n` + jitter (cap); prefers core `RetryProvider` mesh `Backoff` when discoverable, else local fallback. Tunable via step `meta` (`backoff_initial_ms`, `backoff_max_ms`, `backoff_factor`, `backoff_jitter`)
+- **Idempotency** — key `runID:stepName` (override with `meta.idempotency_key`); calls core `IdempotencyProvider` over mesh (`Store` / `Exists` / `Result`); on hit skips the handler and returns cached output. Soft-fails if provider missing unless `meta.idempotency_required=true`
+- **Timeouts** — per-step `timeout`; `0` means no timeout
+- **Step I/O mapping** — `$params.*` / `$steps.<name>.output.*` via `input_mapping`
+- **Control RPCs** — `Cancel` / `Pause` / `Resume` / `Status` / `ListRuns`
+- **Seeded definitions** — ships under `internal/definitions/` (see below)
 
 ```
 metadata-lookup ─┬─→ indexer-search-1 (torrent)
@@ -150,50 +157,23 @@ metadata-lookup ─┬─→ indexer-search-1 (torrent)
                     first one wins → download
 ```
 
-### Retries with Exponential Backoff
-
-When a step fails, the engine retries with increasing delays:
-
-```
-Attempt 1: immediate
-Attempt 2: 5 second delay
-Attempt 3: 25 second delay
-Attempt 4: 125 second delay
-```
-
-Each step configures its own retry count. Backoff is configurable via `RetryPolicy` (initial delay, max delay, factor, jitter).
-
-### Idempotency
-
-Running the same request twice doesn't cause double downloads or double imports. The engine integrates with `IdempotencyProvider`:
-
-```go
-idempotencyKey := hash(mediaType + title + quality + season + episode)
-```
-
-If that key was already processed, the engine returns the cached result instead of re-executing.
-
-### Timeouts
-
-Each step has its own timeout. Downloads can be unlimited (timeout: 0). Metadata lookups might have 30 seconds. Transcodes might have an hour.
-
-### Step-to-Step Data Passing
-
-Each step produces output (`StepResult.Output`), and subsequent steps can reference it via `TapestryStep.InputMapping`:
-
 ```yaml
 - name: transcode
-  handler: transcoder-ffmpeg
+  handler: media-transcoder
   input_mapping:
     source_file: "$steps.download.output.filepath"
     target_quality: "$params.quality"
 ```
 
+### Planned
+
+Compensation/saga, conditional steps, and fallback handler chains (see Advanced Features below).
+
 ---
 
-## Planned Built-In Tapestries
+## Built-In Tapestries
 
-MuxCore will ship with default workflow definitions. Users can modify these or create their own:
+Default definitions ship with `workflow-tapestry` under `internal/definitions/`. Customize handlers for your module IDs. Music/book managers are not shipped yet — those runs fail until managers exist:
 
 | Tapestry | Purpose |
 |----------|---------|
@@ -205,8 +185,6 @@ MuxCore will ship with default workflow definitions. Users can modify these or c
 | `media-migrate` | Move media between storage providers |
 | `media-backup` | Backup to cold storage |
 | `library-scan` | Scan and import existing media files |
-
-> **Note:** These tapestries are designed templates — they do not ship with the current build. They will be included when the WorkflowEngine implementation module is available. In practice, you'll customize them for your setup — different downloaders, different notification services, optional steps.
 
 ---
 
@@ -228,7 +206,7 @@ Skip steps based on results:
 
 ```yaml
 - name: transcode
-  handler: transcoder-ffmpeg
+  handler: media-transcoder
   condition: "media.codec != 'h264'"   # only transcode if not already h264
 ```
 

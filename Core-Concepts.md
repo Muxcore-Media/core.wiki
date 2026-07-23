@@ -50,7 +50,7 @@ MuxCore replaces the separate programs with a **single platform** where everythi
 
 Instead of six programs that barely know about each other, you have one platform where every module can see what every other module is doing. A download finishes → the media manager imports it → the transcoder optimizes it → notification goes out. All without hardcoded paths or fragile integrations.
 
-> **⚠️ Beta software notice:** MuxCore is pre-1.0 beta software under active development. Core ships a built-in WorkerPool (`core.workerpool`). When a node dies, the **leader** can resurrect orphaned modules from the spool tag cache (`ResurrectOrphan`). **Task redistribution** across surviving workers is not implemented yet — departed-node tasks are marked failed.
+> **⚠️ Beta software notice:** MuxCore is pre-1.0 beta software under active development. Core ships a built-in WorkerPool (`core.workerpool`). When a node dies, the **leader** can resurrect orphaned modules from the spool tag cache (`ResurrectOrphan`). **Task redistribution** returns departed-node worker tasks to Pending for redispatch (up to `MaxRetries`); exhausted retries are marked failed.
 
 ---
 
@@ -95,13 +95,13 @@ Every task and filter in MuxCore carries a `Meta` field — a key-value bag that
 
 ```go
 // Core never interprets these fields — the module does
-task := DownloadTask{
-    Label: "Download: Blinding Lights",
-    Meta: map[string]any{
-        "apple_music_track_id": "1495061978",
-        "stream_mode":          true,
-    },
+req := &downloaderv1.AddTorrentRequest{
+    TorrentUrl: magnetOrURL,
+    Category:   "music",
+    SavePath:   savePath,
 }
+// Extra provider-specific keys travel in Meta on related fabric types
+// (worker tasks, filters) — not as a shared DownloadTask Go type.
 ```
 
 ### Pattern 2: Discovery, Not Pre-Wiring
@@ -132,7 +132,7 @@ Core has no catalog of roles. A module can declare `"vr180_processor"` and other
 Everything specific to a media type lives in a **contract repository** — an independent, versioned package that defines interfaces:
 
 ```
-github.com/Muxcore-Media/contracts-downloader    → Downloader, DownloadTask
+github.com/Muxcore-Media/contracts-downloader    → DownloaderService (gRPC)
 github.com/Muxcore-Media/contracts-indexer       → Indexer / search types
 github.com/Muxcore-Media/contracts-media-admin   → MediaAdminService (admin UI seam)
 github.com/Muxcore-Media/contracts-reconciler    → Structural contract reconciliation
@@ -151,7 +151,7 @@ func (m *Module) Info() ModuleInfo {
         Name: "Apple Music Provider",
         Roles: []string{"playback", "media_manager"},
         Contracts: []ContractDeclaration{
-            {Repo: "contracts-downloader", Version: "v1.0.0", Interface: "Downloader"},
+            {Repo: "contracts-downloader", Version: "v1.0.0", Interface: "DownloaderService"},
             {Repo: "contracts-media-admin", Version: "v1.0.0", Interface: "MediaAdminService"},
         },
     }
@@ -216,7 +216,7 @@ Module-to-module calls are protected by policy — modules declare who they are,
 
 ## Cross-Node Module Tracking
 
-> **⚠️ Beta status:** Heartbeat-based module tracking is implemented. On node loss, the **leader** may resurrect orphaned tag modules on a surviving node. Modules do not self-reconnect by querying `Members()`. Task redistribution remains unimplemented.
+> **⚠️ Beta status:** Heartbeat-based module tracking is implemented. On node loss, the **leader** may resurrect orphaned tag modules on a surviving node. Modules do not self-reconnect by querying `Members()`. Departed-node worker tasks are released for redispatch (retry-capped).
 
 When MuxCore runs as a cluster (multiple core instances across machines), every node tracks which modules are running where. This is what makes the mesh routing work.
 
@@ -226,9 +226,9 @@ When MuxCore runs as a cluster (multiple core instances across machines), every 
 
 2. **Heartbeats advertise module lists.** Every 10 seconds, each core sends a heartbeat to every other core in the cluster. The heartbeat carries the node's current module list — every module ID registered on that node.
 
-3. **Peers sync module lists.** When core-2 receives a heartbeat from core-1, it updates its copy of core-1's `NodeInfo.modules`. Core-2 now knows that `transcoder-ffmpeg` is running on core-1.
+3. **Peers sync module lists.** When core-2 receives a heartbeat from core-1, it updates its copy of core-1's `NodeInfo.modules`. Core-2 now knows that `media-transcoder` (FFmpeg backend) is running on core-1.
 
-4. **Mesh routing uses the module map.** When a module on core-3 calls `transcoder-ffmpeg`, the mesh checks which node hosts it. If core-1 has it, the call gets routed through the core-to-core gRPC connection to core-1, then delivered locally.
+4. **Mesh routing uses the module map.** When a module on core-3 calls `media-transcoder`, the mesh checks which node hosts it. If core-1 has it, the call gets routed through the core-to-core gRPC connection to core-1, then delivered locally.
 
 ### What Happens When a Node Dies
 
@@ -247,7 +247,7 @@ When a node leaves the cluster:
 4. The surviving node's next heartbeat advertises the resurrected module IDs.
 5. Mesh callers keep using the same module ID — they do not need to know a resurrection occurred.
 
-Limits: only tag-deployed modules with a usable binary in the tag cache are resurrected. In-flight worker tasks on the departed node are marked failed (not redistributed).
+Limits: only tag-deployed modules with a usable binary in the tag cache are resurrected. In-flight worker tasks on the departed node are released back to Pending for redispatch (failed only after `MaxRetries` is exceeded).
 
 ### Cluster Events
 

@@ -1,6 +1,6 @@
 # Admin API (gRPC Services)
 
-**Runtime management services for admin tools.** Core exposes three gRPC services for querying and controlling modules, spools, and audit logs. These are used by `admin-ui` today; a future `muxcorectl` CLI (or any gRPC client) can use the same APIs.
+**Runtime management services for admin tools.** Core exposes three gRPC services for querying and controlling modules, spools, and audit logs. These are used by `admin-ui` and the `muxcorectl` CLI MVP (plus any gRPC client). The MVP covers discovery/events/storage/audit query paths; lifecycle and spool admin RPCs are still deferred in the CLI.
 
 All three services are registered on the same gRPC port (default `:9090`) alongside the existing module-facing services.
 

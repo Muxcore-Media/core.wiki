@@ -50,17 +50,17 @@ Every module implements one or more contract interfaces. For official modules, t
 
 ### The Problem: Go's Nominal Type System
 
-In Go, two interfaces with identical method sets but different package paths are **different types**:
+In Go, two interfaces with identical method sets but different package paths are **different types**. The same applies when third-party modules vendored a private copy of a domain contract:
 
 ```go
-// Module A imports the canonical contract
-import "github.com/Muxcore-Media/contracts-downloader"
-var dl downloader.Downloader
+// Module A imports the canonical gRPC stubs
+import cdlv1 "github.com/Muxcore-Media/contracts-downloader/muxcore/downloader/v1"
+var client cdlv1.DownloaderServiceClient
 
-// Module B implements an identical interface from a different repo
-import "github.com/some-dev/contracts-downloader"
-// Module B's Downloader is a DIFFERENT type than Module A's
-// Type assertion fails even if method sets match
+// Module B generated stubs from a forked proto package path
+import other "github.com/some-dev/contracts-downloader/muxcore/downloader/v1"
+// other.DownloaderServiceClient is a DIFFERENT type than Module A's
+// Dial/assert paths diverge even if the wire RPCs match
 ```
 
 This is Go's nominal type system — type identity is `package_path + name`, not structure.
@@ -69,7 +69,7 @@ This is Go's nominal type system — type identity is `package_path + name`, not
 
 When core imports a module (via `--tag`), the module manager runs the **contract reconciliation** engine (`github.com/Muxcore-Media/contracts-reconciler`) after cloning the repo and before building:
 
-1. **Extract.** Parses the Go interface from the third-party contract repo using AST
+1. **Extract.** Parses the declared Go interface / service surface from the third-party contract repo using AST
 2. **Compare.** Checks structural compatibility against the canonical Muxcore-Media equivalent (method names, parameter types, return types)
 3. **Normalize.** If structurally identical, generates a `go.mod replace` directive
 4. **Reject.** If methods differ, the import fails with a detailed mismatch report
@@ -78,8 +78,8 @@ When core imports a module (via `--tag`), the module manager runs the **contract
 Third-party: github.com/some-dev/contracts-downloader v1.2.0
 Canonical:   github.com/Muxcore-Media/contracts-downloader v1.0.0
 
-Interface "Downloader":
-  - Method signatures match structurally ✓
+Service "DownloaderService":
+  - RPC / method signatures match structurally ✓
 
 → go mod edit -replace github.com/some-dev/contracts-downloader=github.com/Muxcore-Media/contracts-downloader@v1.0.0
 ```
@@ -94,12 +94,12 @@ Third-party modules declare their contracts in `muxcore.json`:
 {
   "name": "My Custom Downloader",
   "kind": "downloader",
-  "capabilities": ["downloader.custom"],
+  "capabilities": ["downloader", "downloader.custom"],
   "contracts": [
     {
       "repo": "github.com/my-org/contracts-downloader",
       "version": "v2.0.0",
-      "interface": "Downloader"
+      "interface": "DownloaderService"
     }
   ]
 }
@@ -107,20 +107,9 @@ Third-party modules declare their contracts in `muxcore.json`:
 
 Official modules don't need this — they already use canonical contract repos.
 
-### The Simplest Approach: Type Aliases
+### The Simplest Approach: Shared Proto Package
 
-If you control the third-party contract repo, use Go type aliases to avoid reconciliation entirely:
-
-```go
-package downloader
-
-import "github.com/Muxcore-Media/contracts-downloader"
-
-// Type alias — this IS the canonical type. No reconciliation needed.
-type Downloader = contracts_downloader.Downloader
-```
-
-Modules importing from this repo get the canonical type directly. The Go compiler treats them as identical.
+Prefer importing the canonical `contracts-downloader` proto package and registering `DownloaderService` directly. If you must publish a thin wrapper package, re-export the generated types from the canonical module path so callers share one stub identity.
 
 ---
 
@@ -132,7 +121,7 @@ The reconciler maintains a registry mapping interface names to canonical repos (
 
 | Interface | Canonical Repo |
 |-----------|----------------|
-| `Downloader` / related | `github.com/Muxcore-Media/contracts-downloader` |
+| `DownloaderService` | `github.com/Muxcore-Media/contracts-downloader` |
 | `Indexer` | `github.com/Muxcore-Media/contracts-indexer` |
 | Media admin seam | `github.com/Muxcore-Media/contracts-media-admin` |
 
@@ -156,7 +145,7 @@ Core exposes the `SpoolService` gRPC service for runtime management of spools an
 ### Example: Deploy a Tag at Runtime
 
 ```bash
-# Using admin-ui, grpcurl, or any gRPC client (muxcorectl planned):
+# Using admin-ui, grpcurl, or any gRPC client (muxcorectl spool admin deferred):
 # Call DeployTag to load the "media-stack" tag without restarting core
 ```
 
