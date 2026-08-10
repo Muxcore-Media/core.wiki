@@ -236,7 +236,12 @@ Prefer a secrets module over putting API keys in config or env. Core still accep
 secrets.Get(ctx, "jackett_api_key")    // not os.Getenv("JACKETT_API_KEY")
 ```
 
-Supported module backends today include encrypted files (`secrets-file`). Vault and similar backends are planned.
+Supported module backends today:
+
+- **`secrets-file`** — encrypted local file store (default / minimal spool tags).
+- **`secrets-vault`** — client sidecar for HashiCorp Vault or OpenBao, Infisical, AWS Secrets Manager, GCP Secret Manager, or Azure Key Vault. Does not embed a secrets server; configure `SECRETS_BACKEND` and the provider’s env vars.
+
+Run **only one** module advertising the `secrets` capability per mesh.
 
 ### Data Redaction
 
