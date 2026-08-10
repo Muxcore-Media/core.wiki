@@ -22,11 +22,11 @@ Authentication is **module-driven** — the core doesn't authenticate users dire
 
 | Auth Module | How It Works |
 |-------------|-------------|
-| **Local Accounts** | Username + password + optional 2FA, stored locally |
-| **API Tokens** | Scoped, revocable tokens for programmatic access |
-| **OAuth/OIDC** | Authentik, Authelia, Keycloak, Google, GitHub |
-| **LDAP / Active Directory** | Enterprise directory integration |
-| **Plex Auth** | Use your existing Plex account |
+| **Local Accounts** ([`auth-local`](https://github.com/Muxcore-Media/auth-local)) | Username + password + optional 2FA, stored locally |
+| **API Tokens** | Scoped, revocable tokens for programmatic access (via auth modules) |
+| **OAuth/OIDC** ([`auth-oidc`](https://github.com/Muxcore-Media/auth-oidc)) | Authentik, Authelia, Keycloak, Google, GitHub — **shipped** |
+| **LDAP / Active Directory** | Planned (`auth-ldap` not bootstrapped yet) |
+| **Plex Auth** | Use your existing Plex account (when a plex auth module is installed) |
 
 Multiple auth modules can be active simultaneously. Your family uses Plex auth. Your scripts use API tokens. Your admin uses OIDC.
 
@@ -293,13 +293,29 @@ See [Module TLS Authentication](Module-TLS-Authentication) for the full architec
 
 ---
 
+## Operator host notes (TLS + auth URLs)
+
+On the MuxCore MVP host:
+
+- **Do not** set `MUXCORE_INSECURE_DISABLE_TLS=true` on staging/production. Dev/unit tests may still use it locally.
+- Staging cutover checklist: operator repo `mvp/tls/MTLS-STAGING.md` (`muxcore.staging.json` + `run-host-staging.sh`).
+- **Auth URL split:** browsers use the public auth base (e.g. `https://auth.gringotts`); server-side code exchange uses the internal base (e.g. `http://127.0.0.1:9401`). Never point admin-ui auth vars at the admin UI port itself.
+
+### Phase 2 / 3 identity & SIEM status
+
+| Item | Status |
+|------|--------|
+| OIDC/SSO | Shipped — [`auth-oidc`](https://github.com/Muxcore-Media/auth-oidc) |
+| LDAP / AD | Not started — track as future `auth-ldap` |
+| SIEM hooks | Phase 3 — consume core audit JSONL (`MUXCORE_AUDIT_PATH`) or a future audit-export module/webhook |
+
 ## Security Roadmap
 
 | Phase | Features |
 |-------|----------|
 | **MVP (Current)** | Local accounts auth, API tokens, RBAC, TLS encryption, mTLS enforcement, internal CA, audit logging, call policy |
-| **Phase 2** | OIDC/SSO via [`auth-oidc`](https://github.com/Muxcore-Media/auth-oidc) (shipped); LDAP; module permission declarations |
-| **Phase 3** | Sandbox policies, network segmentation, SIEM integration |
+| **Phase 2** | OIDC/SSO via [`auth-oidc`](https://github.com/Muxcore-Media/auth-oidc) (**shipped**); LDAP/AD provider (**planned**); richer module permission declarations |
+| **Phase 3** | Sandbox policies, network segmentation, SIEM hooks (export audit JSONL / webhook to Splunk, Elastic, etc.) |
 
 ---
 

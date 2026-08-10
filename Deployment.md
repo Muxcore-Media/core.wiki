@@ -295,6 +295,18 @@ services:
 
 ---
 
+
+
+## Staging profile (operator MVP)
+
+The operator host documents a **staging** profile that boots with mTLS and **without** `MUXCORE_INSECURE_DISABLE_TLS`:
+
+- Config: `mvp/muxcore.staging.json` (`mtls_enabled: true`)
+- Runner: `mvp/run-host-staging.sh`
+- Checklist: `mvp/tls/MTLS-STAGING.md`
+
+Public browser auth should use a TLS-terminated hostname (e.g. `https://auth.gringotts`); internal module HTTP for token/code exchange stays on loopback (e.g. `http://127.0.0.1:9401`). Details: [Security](Security#operator-host-notes-tls--auth-urls).
+
 ## Next Steps
 
 - [Getting Started](Getting-Started) — single-machine setup

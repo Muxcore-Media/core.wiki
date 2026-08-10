@@ -229,6 +229,20 @@ The `modules` field shows module health statuses. With sidecar modules, health i
 
 ---
 
+
+
+## Staging TLS and public auth URLs
+
+For a real host (not unit tests):
+
+1. Prefer mTLS (`MUXCORE_GRPC_MTLS_ENABLED=true` / `grpc.mtls_enabled` in config). See [Module TLS Authentication](Module-TLS-Authentication) and [Deployment](Deployment#mtls-and-certificate-management).
+2. Never leave `MUXCORE_INSECURE_DISABLE_TLS=true` on staging or production processes.
+3. When using auth-local / auth-oidc behind a reverse proxy, split URLs:
+   - **Public (browser):** e.g. `https://auth.gringotts` (`AUTH_HTTP_URL` / `ADMIN_UI_AUTH_ADDR`)
+   - **Internal (code exchange):** e.g. `http://127.0.0.1:9401` (`AUTH_HTTP_INTERNAL_URL` / `ADMIN_UI_AUTH_INTERNAL_ADDR`)
+
+Full operator checklist: `mvp/tls/MTLS-STAGING.md` in the MuxCore operator workspace.
+
 ## Next Steps
 
 - [Core Concepts](Core-Concepts) — understand the architecture
