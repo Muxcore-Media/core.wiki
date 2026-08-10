@@ -298,7 +298,7 @@ See [Module TLS Authentication](Module-TLS-Authentication) for the full architec
 | Phase | Features |
 |-------|----------|
 | **MVP (Current)** | Local accounts auth, API tokens, RBAC, TLS encryption, mTLS enforcement, internal CA, audit logging, call policy |
-| **Phase 2** | OIDC/SSO, LDAP, module permission declarations |
+| **Phase 2** | OIDC/SSO via [`auth-oidc`](https://github.com/Muxcore-Media/auth-oidc) (shipped); LDAP; module permission declarations |
 | **Phase 3** | Sandbox policies, network segmentation, SIEM integration |
 
 ---
