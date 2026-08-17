@@ -1,236 +1,225 @@
 # Getting Started
 
-**Get MuxCore running in under a minute.** This guide covers installation, configuration, and loading your first modules via tags from the official spool.
+**Install MuxCore on one laptop from release binaries (or the installer).** You do not need a monorepo of sibling clones, Go, or live pirate indexers to try the media path.
+
+Active product work is tracked in [Tasks](Tasks) (workspace [`TASKS.md`](../TASKS.md)).
 
 ---
 
-## Quick Start
+## What you are installing
 
-### Install from Source (Go)
+MuxCore is a **loom** (`muxcored`) plus **sidecar modules** (auth, libraries, automation, downloader, UIs). On a laptop, the supported first-run is:
 
-```bash
-go install github.com/Muxcore-Media/core/cmd/muxcored@latest
-muxcored
-```
+1. Download published release assets (or run the installer that does this for you).
+2. Start a local stack with fixture-friendly defaults.
+3. Log into admin + consumer UI, import or request a fixture title, confirm it appears in the library.
 
-This starts the loom with no modules — just the platform. You'll have a health endpoint at `http://localhost:8080/health` and a gRPC mesh at `:9090`. Nothing else happens until you load modules.
-
-### Load Modules with a Tag
-
-Tags are curated module presets hosted in a spool. The official spool is at `Muxcore-Media/spool`:
-
-```bash
-# Start with the official default preset
-muxcored --tag default
-
-# Use a minimal preset
-muxcored --tag minimal
-```
-
-Core fetches the tag definition from the spool, resolves the listed modules, and launches them as sidecar processes. Modules connect to the gRPC mesh and register themselves — no recompilation needed.
-
-### With a Custom Spool
-
-```bash
-muxcored --tag my-setup --spool https://github.com/my-org/my-spool
-```
-
-> **Security Warning:** Third-party spools can list malicious modules. See [Spool Security](#spool-security) below.
-
-### With Docker
-
-```bash
-git clone https://github.com/Muxcore-Media/core.git
-cd core
-docker compose up
-```
-
-Add `MUXCORE_TAG=default` to your environment or `docker-compose.yml` to load modules.
+That path is the product gate. Live torrents, Apibay, Real-Debrid, paid TMDB, and paid Usenet are **operator opt-in later** — never required for install or smoke.
 
 ---
 
-## Configuration
+## Prerequisites
 
-Configuration lives in `muxcore.json` in the working directory. Set `MUXCORE_CONFIG` to use a custom path. Environment variables override file values.
+| Required | Optional |
+|----------|----------|
+| Linux or macOS laptop (amd64 or arm64) | Docker / Podman Compose (compose profile) |
+| Network to fetch GitHub Releases once | Go toolchain (only if you build from source) |
+| A writable data directory | Local Jellyfin for bridge demos |
 
-### Minimal Config
+You do **not** need: sixty sibling git clones, GitHub-hosted Actions minutes, a paid registry, VPN, or any pirate site account.
+
+---
+
+## Path A — Installer (preferred)
+
+The end-user surface is the **`muxcore-installer`** repo (see [Tasks](Tasks) §1). When available it:
+
+1. Downloads pinned `muxcored` + module release assets from GitHub Releases.
+2. Creates a local data dir, `.env`, and TLS-off-dev defaults for laptop use.
+3. Bootstraps an `auth-local` admin user and prints the password once.
+4. Starts the stack via Compose **or** host binaries.
+5. Writes a `VIEW-ME.txt`-style URL sheet (admin, consumer, health).
+6. Runs an offline smoke: fixture acquisition → library → `/api/movies`.
+
+Typical shape (exact flags land with the installer release):
+
+```bash
+# After cloning or downloading muxcore-installer
+./install.sh --dir ~/muxcore --tag media
+# Follow printed VIEW-ME.txt for admin / consumer URLs
+```
+
+Until the installer ships, use **Path B** (manual release binaries) or the developer lab in `_mvp/` (sibling builds — not the end-user path).
+
+---
+
+## Path B — Manual release binaries
+
+### 1. Pick a data directory
+
+```bash
+mkdir -p ~/muxcore/{bin,data,run}
+cd ~/muxcore
+```
+
+### 2. Fetch core
+
+Download the `muxcored` asset for your OS/arch from the [core releases](https://github.com/Muxcore-Media/core/releases) page (current product line: **v0.5.0+**), verify checksums if published, and place the binary in `bin/`:
+
+```bash
+chmod +x bin/muxcored
+./bin/muxcored --help
+```
+
+### 3. Fetch modules from Releases (not clones)
+
+Pull the modules your spool tag pins — typically from the `media` / `minimal` presets in [`Muxcore-Media/spool`](https://github.com/Muxcore-Media/spool). Each module publishes its own GitHub Release; the installer (Path A) automates the pin matrix. Manual operators should mirror the same tags the spool lists (no floating `latest` for end-user demos).
+
+Place module binaries next to `muxcored` or wherever your start script expects them. You still do **not** need source trees.
+
+### 4. Spool tags instead of inventing a module list
+
+```bash
+# Official spool — curated presets
+export MUXCORE_SPOOL=https://github.com/Muxcore-Media/spool
+./bin/muxcored --tag minimal   # platform + auth-ish baseline
+# or
+./bin/muxcored --tag media     # libraries + automation + acquisition chain
+```
+
+Tags are JSON lists of `{repo, version, required}`. Core resolves them from the spool and launches sidecars. Third-party spools are untrusted — see [Spool Security](Spool-Security).
+
+### 5. Laptop-friendly env defaults
+
+For a first laptop run, prefer insecure-dev TLS off and fixture acquisition (see [Fixture-first acquisition](#fixture-first-acquisition) below):
+
+```bash
+export MUXCORE_INSECURE_DISABLE_TLS=true   # laptop / lab only
+export DOWNLOADER_ENGINE=fixture
+export TMDB_FIXTURE=1
+# Leave PIRATEBAY_API_BASE unset — indexer soft-empty is fine
+```
+
+Generate a local admin via your bootstrap script (installer prints this; `_mvp/bootstrap-auth.sh` is the lab equivalent). Open the printed admin and consumer URLs.
+
+### 6. Verify
+
+```bash
+curl -sS http://127.0.0.1:8080/health
+# Expect status ok and module health entries once sidecars register
+
+curl -sS http://127.0.0.1:18080/api/v1/health   # api-rest, if loaded
+```
+
+Then log into **admin-ui** and **media-ui-app**, confirm modules list healthy, and run a fixture Dispatch or library import (next section).
+
+---
+
+## Path C — Developer lab (`_mvp`) — not end-user
+
+[`_mvp/`](../_mvp/) is the **reference lab**: sibling clones, `run-host.sh`, Compose builds from workspace trees. It proves the media path and hosts `./smoke.sh`. Product docs and the installer must not require that layout.
+
+If you are developing MuxCore itself:
+
+```bash
+cd _mvp
+cp .env.example .env
+# Prefer fixture defaults for day-to-day:
+#   DOWNLOADER_ENGINE=fixture
+#   TMDB_FIXTURE=1
+#   SMOKE_LIVE_ACQUISITION unset / off
+./run-host.sh up
+./bootstrap-auth.sh
+./smoke.sh
+```
+
+Operator URLs after host up: `_mvp/run/VIEW-ME.txt`. Treat `_mvp` as upstream for installer behavior, not as the install story you hand to non-developers.
+
+---
+
+## Fixture-first acquisition
+
+**No live pirate required.** The supported laptop demo closes the acquire → library → UI loop entirely offline (or with only GitHub Releases for install).
+
+### Why fixtures
+
+| Concern | Fixture path | Live path (opt-in) |
+|---------|--------------|--------------------|
+| Product / smoke gate | Yes | No |
+| BitTorrent swarm / DHT | No | Yes (`DOWNLOADER_ENGINE=anacrolix`) |
+| Pirate / Apibay HTTP | No | Yes (`PIRATEBAY_API_BASE`) |
+| TMDB network / API key | No (`TMDB_FIXTURE=1`) | Optional real key |
+| VPN | No | Recommended if you opt in |
+
+Live acquisition remains available for operators who explicitly enable it. It is **never** a CI gate, install prerequisite, or “Getting Started” requirement. See workspace [`TASKS.md`](../TASKS.md) constraints and §12 non-goals.
+
+### Default knobs
+
+| Variable | Laptop default | Meaning |
+|----------|----------------|---------|
+| `DOWNLOADER_ENGINE` | `fixture` | Writes a parseable `.mkv` under the download dir and completes immediately — no swarm |
+| `TMDB_FIXTURE` | `1` | Offline Fight Club / Breaking Bad metadata for search & details |
+| `PIRATEBAY_API_BASE` | *unset* | Indexer stays soft-empty; Search returns nothing; demo still works |
+| `SMOKE_LIVE_ACQUISITION` | *off* | Smoke must not append live pirate sections |
+
+Optional later (not for first-run docs):
+
+```bash
+# Operator opt-in only — not supported as a product gate
+# export PIRATEBAY_API_BASE=https://apibay.org
+# export DOWNLOADER_ENGINE=anacrolix
+# export SMOKE_LIVE_ACQUISITION=1
+```
+
+### What the offline loop does
+
+1. **Request / catalog** — `request-media` + `metadata-tmdb` in fixture mode resolve titles without a TMDB key.
+2. **Dispatch** — `media-automation` Dispatches to `downloader-native-torrent` with `DOWNLOADER_ENGINE=fixture`.
+3. **Complete** — fixture engine emits `download.completed` with a local file under the downloads directory.
+4. **Import** — `media-scanner` `ImportPath` / watch dir organizes into the library root (e.g. `Movies/Fight Club (1999)/…`).
+5. **Browse / play** — admin-ui and media-ui-app list the title; stream/download uses the local library file.
+
+You can also drop a fixture file into the downloads/watch directory and import without Dispatch. Indexers may be omitted entirely.
+
+### Soft-empty indexers
+
+Unconfigured `indexer-piratebay` / Torznab is normal on a laptop demo. Automation Search may be empty; Dispatch fixture magnets still complete. Do not treat “no indexer results” as a failed install.
+
+---
+
+## Configuration pointers
+
+- Full loom keys, `MUXCORE_*` overrides, and **laptop demo / installer env knobs**: [Configuration Reference](Configuration-Reference#laptop-demo--installer-env-_mvp--muxcore-installer).
+- **gRPC/HTTP host ports** for installer + `_mvp` modules (including remapped collision fixes): [Port Map](Port-Map).
+- Spool presets: [Spool & Marketplace](Spool-and-Marketplace).
+- Security / mTLS (production): [Security](Security), [Module TLS Authentication](Module-TLS-Authentication).
+
+Minimal loom config example:
 
 ```json
 {
-  "server": {
-    "addr": ":8080"
-  },
-  "grpc": {
-    "addr": ":9090"
-  },
-  "log": {
-    "level": "info",
-    "format": "text"
-  }
+  "server": { "addr": ":8080" },
+  "grpc": { "addr": ":9090" },
+  "log": { "level": "info", "format": "text" }
 }
 ```
 
-### Full Configuration Reference
-
-#### Server Settings (`server`)
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `addr` | string | `":8080"` | HTTP listen address |
-| `read_timeout` | int | `15` | Read timeout in seconds |
-| `write_timeout` | int | `15` | Write timeout in seconds |
-| `cert_file` | string | — | Path to TLS certificate PEM |
-| `key_file` | string | — | Path to TLS private key PEM |
-
-#### gRPC Settings (`grpc`)
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `addr` | string | `":9090"` | gRPC listen address |
-| `cert_file` | string | — | Path to TLS certificate file |
-| `key_file` | string | — | Path to TLS private key file |
-| `mtls_enabled` | bool | `false` | Require mutual TLS |
-| `ca_cert_file` | string | — | CA certificate for mTLS client verification |
-| `seed_nodes` | []string | — | Existing cluster nodes to join on startup |
-| `join_token` | string | — | Pre-shared token required to join the cluster |
-
-#### Logging (`log`)
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `level` | string | `"info"` | `debug`, `info`, `warn`, `error` |
-| `format` | string | `"text"` | `text` or `json` |
-
-#### Database (`database`)
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `driver` | string | — | Database module driver name |
-| `url` | string | — | Database connection string |
-
-#### Cache (`cache`)
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `driver` | string | — | Cache module driver name |
-| `url` | string | — | Cache connection string |
-
-#### Module Settings (`modules`)
-
-Arbitrary key-value configuration passed to individual modules:
-
-```json
-{
-  "modules": {
-    "downloader-native-torrent": {
-      "url": "http://localhost:8080",
-      "username": "admin"
-    }
-  }
-}
-```
+Module-specific knobs (`DOWNLOADER_ENGINE`, `TMDB_FIXTURE`, library roots, auth bootstrap) live in the installer’s `.env` (or `_mvp/.env` in the lab). Prefer env for laptop demos; keep secrets out of git.
 
 ---
 
-### Environment Variables
+## Spool security (short)
 
-All config fields can be overridden with environment variables. These take highest precedence.
+Official spool: `https://github.com/Muxcore-Media/spool`. Modules there are maintained by the MuxCore org.
 
-| Variable | Overrides | Example |
-|----------|-----------|---------|
-| `MUXCORE_CONFIG` | Config file path | `/etc/muxcore/config.json` |
-| `MUXCORE_TAG` | Tag to load from spool | `default` |
-| `MUXCORE_SPOOL` | Spool URL | `https://github.com/Muxcore-Media/spool` |
-| `MUXCORE_ADDR` | Server listen address | `:3000` |
-| `MUXCORE_TLS_CERT` | HTTP TLS certificate path | `/etc/ssl/cert.pem` |
-| `MUXCORE_TLS_KEY` | HTTP TLS private key path | `/etc/ssl/key.pem` |
-| `MUXCORE_LOG_LEVEL` | Log level | `debug` |
-| `MUXCORE_LOG_FORMAT` | Log format | `json` |
-| `MUXCORE_DATABASE_DRIVER` | Database module driver | `postgres` |
-| `MUXCORE_DATABASE_URL` | Database connection string | `postgres://...` |
-| `MUXCORE_CACHE_DRIVER` | Cache module driver | `redis` |
-| `MUXCORE_CACHE_URL` | Cache connection string | `redis://...` |
-| `MUXCORE_GRPC_TLS_CERT` | gRPC TLS certificate | `/etc/ssl/grpc-cert.pem` |
-| `MUXCORE_GRPC_TLS_KEY` | gRPC TLS private key | `/etc/ssl/grpc-key.pem` |
-| `MUXCORE_GRPC_MTLS_ENABLED` | Enable mutual TLS | `true` |
-| `MUXCORE_GRPC_MTLS_CA` | External CA certificate for mTLS client verification | `/etc/ssl/ca.pem` |
-| `MUXCORE_GRPC_CA_CERT_DIR` | Internal CA directory for auto-generated certs | `~/.muxcore/ca/` |
-| `MUXCORE_GRPC_SEED_NODES` | Cluster seed nodes | `node1:9090,node2:9090` |
-| `MUXCORE_CLUSTER_JOIN_TOKEN` | Cluster join token | `my-secret-token` |
-| `MUXCORE_AUDIT_PATH` | Audit log file path (JSONL) | `/var/log/muxcore/audit.jsonl` |
+Third-party `--spool` URLs are untrusted: audit module repos and pins, prefer commit/tag pins, and run untrusted sets in a sandbox. Modules inherit the loom’s OS privileges. Details: [Spool Security](Spool-Security).
 
 ---
 
-## How Tags Work
+## Next steps
 
-A tag is a JSON file in a spool repo. It lists which modules to load:
-
-```json
-{
-  "name": "default",
-  "description": "The official MuxCore starter setup",
-  "version": "1.0.0",
-  "modules": [
-    {
-      "repo": "https://github.com/Muxcore-Media/admin-ui",
-      "version": "v1.0.0",
-      "required": true
-    }
-  ]
-}
-```
-
-- `required: true` — core refuses to start without this module
-- `required: false` — core starts without it but logs a warning
-
-Modules run as separate processes (sidecars). They connect to core's gRPC mesh, register themselves, and communicate through the mesh. Core manages their lifecycle — spawning, health checks, shutdown.
-
-### Creating Your Own Tags
-
-1. Create a GitHub repo (your spool)
-2. Add a `tags/` directory
-3. Add JSON files for your tags
-4. Point MuxCore at your spool: `muxcored --tag my-tag --spool https://github.com/you/your-spool`
-
----
-
-## Spool Security
-
-The official MuxCore spool is at `https://github.com/Muxcore-Media/spool`. Modules from the official spool are maintained by the MuxCore team.
-
-**Third-party spools are untrusted by default.** When you use `--spool <url>` with a non-official URL, you are trusting that spool's author to:
-
-- List legitimate module repos (not malicious forks)
-- Include security-critical modules (auth, rate limiting)
-- Specify current versions without known vulnerabilities
-- Not change the module list unexpectedly
-
-Modules run as child processes with the same OS privileges as core. A malicious module can access your filesystem, network, and environment variables.
-
-### Before Using a Third-Party Spool
-
-1. Audit the spool's module list and versions
-2. Verify each module repo is what it claims to be
-3. Check that security modules are included and not replaced with stubs
-4. Pin to a specific commit or tag, not a floating branch
-5. Run in a sandboxed environment first
-
----
-
-## Verifying It Works
-
-```bash
-# Check the health endpoint
-curl http://localhost:8080/health
-# {"status":"ok","modules":{}}
-```
-
-The `modules` field shows module health statuses. With sidecar modules, health is reported via the gRPC mesh.
-
----
-
-## Next Steps
-
-- [Core Concepts](Core-Concepts) — understand the architecture
-- [Module System](Module-System) — learn about all module types
-- [Deployment](Deployment) — single node to multi-machine cluster
+- [Fixture-first acquisition](#fixture-first-acquisition) — already above; share with anyone tempted to “just hit Apibay for the demo”
+- [Core Concepts](Core-Concepts) — loom, threads, signals
+- [Deployment](Deployment) — single laptop → cluster; self-hosted CI + local registry
+- [Tasks](Tasks) / [`TASKS.md`](../TASKS.md) — installer, gates G1–G10, packaging checklist
+- [Module System](Module-System) — what each sidecar does

@@ -1,70 +1,126 @@
 # Deployment
 
-**MuxCore scales from a single machine to a globally distributed cluster without changing the architecture.** Start simple — one binary, sidecar modules. Grow to multiple machines when you need to.
+**Day one is one laptop.** Prefer the [installer / release-binary path](Getting-Started) over cloning the workspace or standing up Kubernetes. Scale out only when a single node is not enough.
+
+Active checklist: [Tasks](Tasks) (workspace [`TASKS.md`](../TASKS.md)).
 
 ---
 
-## Phase 1: Single Machine
+## Day-1 preference
 
-The simplest setup — one machine, one core binary, modules as separate processes.
+| Prefer | Defer |
+|--------|-------|
+| Installer or published release binaries | Sibling monorepo builds |
+| Compose **or** host binaries on one machine | `muxcore-operator` / Helm as the first install |
+| Fixture acquisition (`DOWNLOADER_ENGINE=fixture`) | Live pirate / swarm as a smoke gate |
+| Self-hosted CI + **local** image registry | GitHub-hosted runners, paid Actions minutes, paid Packages billing |
 
-```
-docker compose up
-```
+`_mvp/` remains the developer reference lab. End users should never be told to clone sixty repos.
 
-### What You Get
+---
+
+## Phase 1: Single machine (supported first-run)
+
+One host, one `muxcored`, modules as sidecars (spawned by core or started by the installer/compose file).
 
 ```
 ┌──────────────────────────┐
-│      Docker Host          │
+│      Laptop / NAS         │
 │                           │
 │  ┌──────────────────────┐ │
 │  │  MuxCore (the loom)  │ │
-│  │                       │ │
-│  │  HTTP API  → :8080   │ │
-│  │  gRPC Mesh → :9090   │ │
-│  │  Admin UI             │ │
+│  │  HTTP  → :8080       │ │
+│  │  gRPC  → :9090       │ │
 │  └──────────────────────┘ │
 │                           │
-│  ┌──────────────────────┐ │
-│  │  Sidecar Modules      │ │
-│  │  - downloader         │ │
-│  │  - media-manager      │ │
-│  │  - transcoder         │ │
-│  │  - notification       │ │
-│  └──────────────────────┘ │
+│  Sidecars: auth, api-rest,│
+│  libraries, automation,   │
+│  fixture downloader, UIs  │
 └──────────────────────────┘
 ```
 
-- Core binary starts the loom
-- Modules are separate binaries spawned by core (or run independently)
-- In-memory event bus (zero external dependencies)
-- Local filesystem storage
-- No database needed for single-node
-- **Just as easy as installing Sonarr**
+### What you get
 
-### Sidecar Modules
+- In-memory event bus (no external broker required)
+- Local filesystem library + downloads dirs
+- SQLite (or equivalent) via `database-sqlite` for the default installer profile
+- Admin UI + consumer UI URLs on localhost
+- Offline demo via [fixture-first acquisition](Getting-Started#fixture-first-acquisition)
 
-Modules are standalone binaries. Core spawns them as child processes, or you run them separately:
+### Start options
+
+**Installer / release binaries** — see [Getting Started](Getting-Started).
+
+**Compose** (images from a **local** registry or pre-loaded tarballs):
 
 ```bash
-# Start core (fetches and spawns modules from the spool)
-muxcored --tag default
-
-# Or — start core bare, connect modules manually
-muxcored
-./downloader-native-torrent --muxcore-mesh-addr :9090 --muxcore-module-id downloader-native-torrent
+docker compose up -d
+# bootstrap admin → open VIEW-ME.txt URLs
 ```
 
-### Configuration
+**Bare loom + tag** (modules already on disk or resolved from spool):
 
-All settings go in `muxcore.json` or environment variables. See [Getting Started](Getting-Started) for the full config reference.
+```bash
+muxcored --tag media --spool https://github.com/Muxcore-Media/spool
+```
+
+Configuration: `muxcore.json` and env — [Configuration Reference](Configuration-Reference), [Getting Started](Getting-Started).
 
 ---
 
-## Phase 2: Multiple Machines
+## Self-hosted CI and local registry (no billing narrative)
 
-Add worker nodes for distributed transcoding, storage, and failover.
+MuxCore packaging assumes a **laptop or home lab** plus a **GitHub free** org/account. Product and contributor docs must not depend on paid GitHub Actions minutes or paid package tiers.
+
+### CI
+
+- Module workflows use `runs-on: self-hosted` (org runners on your hardware).
+- Merge gates: `go test ./...` (or language equivalent) on those runners.
+- Do **not** treat GitHub-hosted runners as the default path for new repos.
+- Offline / fixture / httptest tests only for acquisition — no live pirate APIs in CI.
+
+### Images and artifacts
+
+- Build images on the self-hosted runner: `docker build` (or Podman).
+- Push to a **local registry** you run yourself, for example:
+
+```bash
+# Helper (preferred on the laptop lab)
+cd _mvp
+./local-registry.sh start
+./local-registry.sh push v0.5.0   # builds core/Dockerfile → localhost:5000/muxcore/muxcored:v0.5.0
+
+# Or manually (docker|podman as $RUNTIME)
+$RUNTIME run -d -p 5000:5000 --name muxcore-local-registry registry:2
+cd ../core
+$RUNTIME build --build-arg VERSION=v0.5.0 -t localhost:5000/muxcore/muxcored:v0.5.0 .
+$RUNTIME push localhost:5000/muxcore/muxcored:v0.5.0
+```
+
+If neither Docker nor Podman is installed, `./local-registry.sh` exits non-zero with install instructions — it does **not** claim a successful push.
+
+- Compose and installer pin matrices should reference those local tags (or Release binary tarballs), not “whatever latest is on a paid remote.”
+- GitHub Releases (free) remain the distribution channel for `muxcored` and module binaries; image hosting for day-1 can stay entirely on-LAN.
+- Avoid documenting paid GHCR package scopes or hosted-runner billing as requirements.
+
+### Release factory (summary)
+
+Self-hosted release factory (TASKS §10):
+
+| Surface | Config | Workflow | Artifacts |
+|---------|--------|----------|-----------|
+| `muxcored` (`core`) | [`.goreleaser.yaml`](../core/.goreleaser.yaml) | [`release.yml`](../core/.github/workflows/release.yml) (`runs-on: self-hosted`) | linux/darwin × amd64/arm64 tarballs (+ checksums; optional cosign/SBOM) |
+| `muxcorectl` (`muxcorectl-cli`) | [`.goreleaser.yaml`](../muxcorectl-cli/.goreleaser.yaml) | same pattern | linux/darwin × amd64/arm64 tarballs |
+| Active Go modules | tag `release.yml` (job often named `goreleaser`) | self-hosted preferred | `go build` linux amd64+arm64 → GitHub Release assets (installer pin matrix) |
+
+Local preview without publishing: `make release-snapshot` in `core` or `muxcorectl-cli` (requires GoReleaser CLI). Installer pins: [`muxcore-installer/PIN-MATRIX.md`](../muxcore-installer/PIN-MATRIX.md).
+
+
+---
+
+## Phase 2: Multiple machines
+
+Add workers when you need distributed transcoding, extra storage, or failover. Still no requirement for cloud billing.
 
 ```
 ┌─────────────────────┐
@@ -79,28 +135,24 @@ Add worker nodes for distributed transcoding, storage, and failover.
 ┌───▼─────────┐  ┌──────▼────────┐
 │ Worker 1    │  │ Worker 2      │
 │ - Transcoder│  │ - Transcoder  │
-│ - GPU: RTX  │  │ - GPU: GTX    │
-│ - Local SSD  │  │ - Local SSD   │
+│ - Local SSD │  │ - Local SSD   │
 └─────────────┘  └───────────────┘
 ```
 
-### New Capabilities
-- **Distributed transcoding** — tasks go to the least-loaded GPU
-- **Worker failover** — if worker 1 dies, tasks move to worker 2
-- **Module failover** — modules reconnect to surviving cores after a node death
-- **Shared task queue** — backed by cache module (Redis/Valkey)
-- **Shared metadata** — backed by database module (Postgres/SQLite)
-- **Module mobility** — run a module on any machine that connects to the mesh
+### Capabilities
 
-### Database and Cache Are Modules
+- Distributed transcoding to least-loaded workers
+- Worker / module failover after heartbeat loss
+- Shared task queue via cache module (local Redis/Valkey optional)
+- Shared metadata via database module (Postgres optional profile)
 
-PostgreSQL and Redis are not built into core. They're modules you install:
+PostgreSQL and Redis are **modules**, not built into core. Laptop default remains SQLite + local cache; multi-node picks Postgres/Redis when you need them.
 
 ```yaml
-# docker-compose.yml
+# Illustrative — pull images from your local registry
 services:
   muxcore:
-    image: muxcore-media/core:latest
+    image: localhost:5000/muxcore/muxcored:v0.5.0
     environment:
       - MUXCORE_DATABASE_DRIVER=postgres
       - MUXCORE_DATABASE_URL=postgres://...
@@ -114,57 +166,17 @@ services:
     image: redis:7
 ```
 
-Pick the database and cache that fit your setup — SQLite for single-node, Postgres for multi-node, Redis or Valkey for caching.
+---
+
+## Phase 3: Kubernetes (later)
+
+Full orchestration (HA cores, GPU pools, Rook/Ceph or MinIO) is optional and **not** day-1. Prefer installer/compose until you need it. Operator/Helm work is tracked under [Tasks](Tasks); samples should use **local** images only (kind/k3d + `localhost:5000`), not paid cloud registries as a hard dependency.
 
 ---
 
-## Phase 3: Kubernetes
+## Clustering: auto-join
 
-Full cloud-native orchestration:
-
-```
-┌───────────────────────────────────────┐
-│         Kubernetes Cluster             │
-│                                       │
-│  ┌──────────┐  ┌──────────┐          │
-│  │ MuxCore  │  │ MuxCore  │  (HA)    │
-│  │ Pod 1    │  │ Pod 2    │          │
-│  └──────────┘  └──────────┘          │
-│                                       │
-│  ┌──────────────────────────────┐     │
-│  │     GPU Worker Pool          │     │
-│  │  ┌──────┐ ┌──────┐ ┌──────┐ │     │
-│  │  │GPU 1 │ │GPU 2 │ │GPU 3 │ │     │
-│  │  └──────┘ └──────┘ └──────┘ │     │
-│  └──────────────────────────────┘     │
-│                                       │
-│  ┌──────────────────────────────┐     │
-│  │     Storage                   │     │
-│  │  ┌─────────┐ ┌──────────┐    │     │
-│  │  │ Rook/   │ │ MinIO    │    │     │
-│  │  │ Ceph    │ │ (S3)     │    │     │
-│  │  └─────────┘ └──────────┘    │     │
-│  └──────────────────────────────┘     │
-└───────────────────────────────────────┘
-```
-
-### New Capabilities
-- Auto-scaling worker pools
-- Multi-node database (HA Postgres)
-- Redis/Valkey cluster
-- Helm chart deployment
-- GitOps (Flux/ArgoCD)
-- Multi-tenant support
-
----
-
-## Clustering: Auto-Join
-
-When you add a new node, it can automatically join the existing cluster:
-
-### On the New Node
-
-Set seed nodes and join token in `muxcore.json`:
+### On the new node
 
 ```json
 {
@@ -176,128 +188,78 @@ Set seed nodes and join token in `muxcore.json`:
 }
 ```
 
-Or with environment variables:
+Or:
 
 ```bash
 export MUXCORE_GRPC_SEED_NODES="primary-node:9090,backup-node:9090"
-export MUXCORE_CLUSTER_JOIN_TOKEN="my-sec...oken"
+export MUXCORE_CLUSTER_JOIN_TOKEN="my-secret-cluster-token"
 ```
 
-### What Happens
+### What happens
 
-1. New node starts → contacts seed nodes
-2. Presents join token → seed node validates it
-3. Receives cluster member list + leader ID
-4. Registers with the cluster
-5. Other nodes discover it via cluster events
-6. **Heartbeat loop starts** — the new node sends heartbeats every 10 seconds carrying its module list
-7. **Existing nodes sync** — they learn the new node's modules from incoming heartbeats
-
-### Heartbeat and Module Tracking
-
-Every core instance sends a heartbeat to every other core every 10 seconds. Heartbeats carry the node's current module list — every module ID registered on that node. This is how the cluster maintains an accurate map of which modules are on which machine.
-
-If a node stops sending heartbeats for 30 seconds, it is evicted from the cluster. Its module list is removed, and mesh routing stops sending calls to it.
-
-### Node Failure and Module Recovery
-
-When a node dies:
-1. Surviving nodes detect heartbeat loss → evict after 30s
-2. Modules on the dead node lose their gRPC connection
-3. Modules query `DiscoveryService.Members()` to find a surviving core
-4. Modules reconnect, re-register, and resume
-5. The new core's next heartbeat advertises the module
-6. Mesh routing updates — other modules never noticed the outage
+1. New node contacts seed nodes and presents the join token.
+2. Receives member list + leader ID and registers.
+3. Heartbeats every ~10s advertise that node’s module list.
+4. Eviction after ~30s without heartbeats; modules rediscover via `DiscoveryService.Members()` and re-register.
 
 ---
 
-## mTLS and Certificate Management
+## mTLS and certificates
 
-When running with mutual TLS, core acts as an internal certificate authority:
-
-- **CA auto-generates** on first start in `~/.muxcore/ca/` (`ca.crt` + `ca.key`, both `0600` permissions)
-- **Core-spawned modules** get auto-issued certificates via `--muxcore-tls-cert` and `--muxcore-tls-key`
-- **External modules** use the `BootstrapRegister` RPC with a one-time token
-- **Cluster nodes** receive the encrypted CA key in the `JoinResponse`
-
-Enable mTLS in production:
+In production, enable mutual TLS; core can act as an internal CA under `~/.muxcore/ca/` (or `MUXCORE_GRPC_CA_CERT_DIR`). Laptop first-run may use `MUXCORE_INSECURE_DISABLE_TLS=true` — never carry that into a shared or internet-facing deploy.
 
 ```bash
 export MUXCORE_GRPC_MTLS_ENABLED=true
 export MUXCORE_GRPC_CA_CERT_DIR=/etc/muxcore/ca
 ```
 
-Or in `muxcore.json`:
-
-```json
-{
-  "grpc": {
-    "mtls_enabled": true,
-    "ca_cert_dir": "/etc/muxcore/ca"
-  }
-}
-```
-
-See [Module TLS Authentication](Module-TLS-Authentication) for the full architecture.
+See [Module TLS Authentication](Module-TLS-Authentication) and [Security](Security).
 
 ---
 
-## Module Deployment (Multi-Machine)
+## Module deployment (multi-machine)
 
-Modules run as separate containers or binaries, connecting to whichever core instance is closest:
+Sidecars connect to the nearest mesh:
 
 ```yaml
-# docker-compose.yml
 services:
   muxcore:
-    image: muxcore-media/core:latest
+    image: localhost:5000/muxcore/muxcored:v0.5.0
 
   downloader-native-torrent:
-    image: muxcore-media/downloader-native-torrent:latest
+    image: localhost:5000/muxcore/downloader-native-torrent:v0.2.1
+    environment:
+      - DOWNLOADER_ENGINE=fixture   # keep fixture until you intentionally opt into live
     command:
       - --muxcore-mesh-addr=muxcore:9090
       - --muxcore-module-id=downloader-native-torrent
-
-  media-transcoder:
-    image: muxcore-media/media-transcoder:latest
-    command:
-      - --muxcore-mesh-addr=muxcore:9090
-      - --muxcore-module-id=media-transcoder
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
 ```
 
 ---
 
-## Deployment Environments
+## Environments (guidance)
 
-| Environment | Phase 1 | Phase 2 | Phase 3 |
-|-------------|---------|---------|---------|
-| **Home lab** | Docker Compose | Cluster | K3s |
-| **Seedbox** | Single binary + modules | Cluster | K8s |
-| **Enterprise** | — | Cluster | K8s/Nomad |
-| **Media provider** | — | — | Full K8s |
+| Environment | Start here | Grow to |
+|-------------|------------|---------|
+| Laptop / home lab | Phase 1 installer or compose | Phase 2 workers; optional local k3s |
+| Seedbox | Phase 1 host binaries + modules | Phase 2 if multi-box |
+| Enterprise / provider | Phase 2+ with mTLS | Phase 3 when ops requires it |
 
 ---
 
 ## Observability
 
-| Phase | What You Get |
-|-------|-------------|
-| **Phase 1** | Structured logging, `/health` endpoint, trace ID propagation |
-| **Phase 2** | Prometheus metrics, Grafana dashboards, audit logs |
-| **Phase 3** | Distributed tracing, centralized logging (Loki/ELK) |
+| Phase | Baseline |
+|-------|----------|
+| **Phase 1** | Structured logs, `/health`, health-monitor, admin events |
+| **Phase 2** | Optional Prometheus / Grafana (compose profile), audit JSONL |
+| **Phase 3** | Distributed tracing (local Jaeger/OTLP collector) |
 
 ---
 
-## Next Steps
+## Next steps
 
-- [Getting Started](Getting-Started) — single-machine setup
-- [Security](Security) — TLS, mTLS, and join token configuration
-- [Core Concepts](Core-Concepts) — cross-node module tracking and failover
-- [Roadmap](Roadmap) — what's coming next
+- [Getting Started](Getting-Started) — installer / release binaries + fixture-first acquisition
+- [Security](Security) — TLS, mTLS, join tokens
+- [Core Concepts](Core-Concepts) — cross-node tracking and failover
+- [Tasks](Tasks) — packaging, gates, and what is explicitly out of scope

@@ -84,11 +84,19 @@ Modules need permission to talk to each other. A downloader shouldn't be able to
 ctx = contracts.WithCallerID(ctx, "downloader-native-torrent")
 
 // Mesh client checks: "can downloader-native-torrent call GetUsers on auth-local?"
-result, err := meshv1.NewModuleMeshClient(conn).Call(ctx, &meshv1.CallRequest{TargetModule:  "auth-local", "GetUsers", payload)
+result, err := meshv1.NewModuleMeshClient(conn).Call(ctx, &meshv1.CallRequest{
+	TargetModule: "auth-local",
+	Method:       "GetUsers",
+	Payload:      payload,
+})
 // → Denied. Downloaders can't access user management.
 ```
 
 When no call policy module is registered, inter-module calls are **denied by default** (secure-by-default). Deployments that want open mode must register an explicit permissive call policy provider.
+
+### gRPC method allowlist (`core@v0.5.0+`)
+
+Core’s auth interceptor deny-by-defaults **except** a fixed public allowlist: module registration, Health `Check`, Discovery fan-out RPCs (`FindByCapability`, `FindByRole`, `ListAll`, `Members`, `Watch`, `Resolve`, …), and selected Event subscribe/publish helpers. That keeps laptop admin UIs and single-node membership working without a bearer. Everything else still needs Authorizer + IdentityProvider. The old `MUXCORE_GRPC_REQUIRE_*_AUTH` env toggles are gone — do not rely on them.
 
 ---
 
@@ -134,7 +142,7 @@ For production, swap in a module-based audit logger (e.g., database-backed with 
 
 ### API Server (HTTP)
 
-TLS is configured with certificate and key files. Without TLS, the server runs in plaintext (development only):
+TLS is configured with certificate and key files. Production expects certs; laptop demos set `MUXCORE_INSECURE_DISABLE_TLS=true` so HTTP/gRPC run in plaintext (lab only — see [Configuration Reference](Configuration-Reference)).
 
 ```json
 {
@@ -145,7 +153,7 @@ TLS is configured with certificate and key files. Without TLS, the server runs i
 }
 ```
 
-Environment variables: `MUXCORE_TLS_CERT`, `MUXCORE_TLS_KEY`
+Environment variables: `MUXCORE_SERVER_TLS_CERT` / `MUXCORE_SERVER_TLS_KEY` (aliases: `MUXCORE_TLS_CERT`, `MUXCORE_TLS_KEY`)
 
 ### Trusted Proxies
 

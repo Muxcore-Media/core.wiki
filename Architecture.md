@@ -57,9 +57,9 @@ Shutdown sequence (graceful):
 │  └────┬─────┘  └────┬─────┘  └─────┬─────┘  └─────┬─────┘  │
 │       │             │              │               │        │
   │  ┌────┴─────────────┴──────────────┴───────────────┴────┐   │
-│  │            Eight gRPC Services                          │   │
+│  │            Nine gRPC Services                           │   │
 │  │  ModuleReg │ Discovery │ Storage │ Events │ Mesh      │   │
-│  │  SpoolSvc  │ Lifecycle │ Audit                         │   │
+│  │  Health    │ SpoolSvc  │ Lifecycle │ Audit             │   │
 │  └───────────────────────────────────────────────────────┘   │
 │                                                              │
 │  ┌──────────┐  ┌────────────┐  ┌───────────────┐            │
@@ -74,9 +74,9 @@ Shutdown sequence (graceful):
 └─────────────────────────────────────────────────────────────┘
 ```
 
-## The Eight gRPC Services
+## The Nine gRPC Services
 
-Modules communicate with core entirely through gRPC. Five services serve module-to-core communication. Three administrative services support runtime management. All eight are served on the same port (default `:9090`):
+Modules communicate with core entirely through gRPC. Six services serve module-to-core / mesh communication. Three administrative services support runtime management. All nine are served on the same port (default `:9090`):
 
 ### Module Services
 
@@ -87,6 +87,7 @@ Modules communicate with core entirely through gRPC. Five services serve module-
 | **StorageService** | `muxcore.storage.v1` | `Put()` / `Get()` (streaming), `Delete()`, `Stat()`, `List()`, `Capabilities()` |
 | **EventService** | `muxcore.events.v1` | `Publish()`, `Subscribe()` (streaming), `Request()` |
 | **ModuleMesh** | `muxcore.mesh.v1` | `Call()`, `StreamCall()` |
+| **HealthService** | `muxcore.health.v1` | `Check()` (plus standard gRPC health probe) |
 
 ### Admin Services
 
@@ -97,6 +98,11 @@ Modules communicate with core entirely through gRPC. Five services serve module-
 | **AuditService** | `muxcore.audit.v1` | `Query()`, `Export()`, `VerifyChain()`, `Log()` |
 
 These replace the old in-process `Fabric` struct for module access. Same philosophy, gRPC transport.
+
+### Discovery notes (`core@v0.5.0+`)
+
+- **Public allowlist:** Registration, Health `Check`, common Discovery RPCs (`FindByCapability`, `FindByRole`, `ListAll`, `Members`, `Watch`, `Resolve`, …), and selected Event RPCs are open without a bearer mesh identity so admin UIs and single-node peer fan-out work on a laptop. Other methods still require Authorizer + IdentityProvider.
+- **`Members` module list:** On single-node deployments, `Members` refreshes the local node’s `Modules` / `ModuleHealth` from the live registry so Cluster SSE / dashboards are not stuck with an empty module list.
 
 ### Proto Files
 

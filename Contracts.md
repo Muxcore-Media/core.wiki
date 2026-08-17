@@ -145,7 +145,7 @@ type ModuleMeshClient interface {
 
 ## Discoverable Infrastructure Services
 
-These services are provided by optional infrastructure modules. Other modules discover them at runtime via .
+These services are provided by optional infrastructure modules. Other modules discover them at runtime via `FindByCapability()`.
 
 ### AuthProvider — User Authentication
 
@@ -725,7 +725,7 @@ regClient.Register(ctx, &modulev1.RegisterRequest{
     ModuleInfo: &modulev1.ModuleInfo{
         Name:         "Movies",
         Capabilities: []string{"media.library"},
-        HttpAddr:     ":9410",  // gRPC port for MediaAdminService
+        HttpAddr:     ":9420",  // media-movies gRPC (see Port-Map; not :9410)
     },
 })
 ```

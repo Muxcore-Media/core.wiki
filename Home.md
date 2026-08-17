@@ -35,24 +35,25 @@ The loom itself never changes when you add a new kind of media. Movies, TV, musi
 
 ## Quick Start
 
-```bash
-# Install
-go install github.com/Muxcore-Media/core/cmd/muxcored@latest
+Prefer **release binaries or the installer** on one laptop — not a monorepo of sibling clones, and not live pirate indexers.
 
-# Start with the default preset from the official spool
-muxcored --tag default
+```bash
+# After installer or manual release download (see Getting Started)
+export DOWNLOADER_ENGINE=fixture
+export TMDB_FIXTURE=1
+muxcored --tag media --spool https://github.com/Muxcore-Media/spool
 ```
 
-That starts the loom and loads the official default modules from the [MuxCore spool](https://github.com/Muxcore-Media/spool). [See Getting Started](Getting-Started) for Docker, configuration, custom spools, and security.
+[Getting Started](Getting-Started) covers installer / release layout, fixture-first acquisition (no live pirate required), and verification. Active work: [Tasks](Tasks) / workspace [`TASKS.md`](../TASKS.md).
 
 ## Quick Navigation
 
 | New to MuxCore? | Building something? | Running it? |
 |---|---|---|
-| [Core Concepts](Core-Concepts) — how it all fits together | [Module System](Module-System) — every type of module explained | [Getting Started](Getting-Started) — install and configure |
+| [Core Concepts](Core-Concepts) — how it all fits together | [Module System](Module-System) — every type of module explained | [Getting Started](Getting-Started) — install and configure; [Port Map](Port-Map) — gRPC/HTTP ports |
 | [Events & Storage](Event-System) — how communication works | [Writing Modules](Writing-Modules) — build your own module | [Deployment](Deployment) — single node to cluster |
 | | [Contracts Reference](Contracts) — every interface in detail | [Security](Security) — auth, TLS, permissions |
-| | [Workflow Engine](Workflow-Engine) — multi-step pipelines | [Roadmap](Roadmap) — what's done and what's next |
+| | [Workflow Engine](Workflow-Engine) — multi-step pipelines | [Tasks](Tasks) — checklist / [`TASKS.md`](../TASKS.md) |
 | | | [Architecture](Architecture) — bootstrap, gRPC services, cluster |
 
 ---
