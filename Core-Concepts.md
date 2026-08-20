@@ -257,12 +257,9 @@ Any module can subscribe to cluster membership changes via `DiscoveryService.Wat
 |-------|------|
 | `TYPE_NODE_JOINED` | A new core instance joins the cluster |
 | `TYPE_NODE_LEFT` | A core instance is evicted (dead) or gracefully leaves |
-| `TYPE_NODE_JOINED` | A new core joins the cluster |
-| `TYPE_NODE_LEFT` | A core is evicted or leaves |
-| `TYPE_LEADER_CHANGED` | Election produces a new leader |
+| `TYPE_LEADER_CHANGED` | Cluster leader election produces a new leader |
 
 `TYPE_NODE_DEGRADED` is reserved on the Go cluster adapter poll path; it is **not** emitted on `DiscoveryService.Watch()` today.
-| `TYPE_LEADER_CHANGED` | Cluster leader election produces a new leader |
 
 ---
 
