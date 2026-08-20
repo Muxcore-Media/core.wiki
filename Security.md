@@ -288,7 +288,7 @@ TLS handshake → extract CN from client cert → verify against RegisterRequest
 | Path | How It Works |
 |------|-------------|
 | **Core-spawned** | Module manager issues cert automatically → passes via `--muxcore-tls-cert` / `--muxcore-tls-key` |
-| **External** | Module calls `BootstrapRegister` with a one-time token → receives signed cert + key + CA |
+| **External** | Designed: module calls `BootstrapRegister` with a one-time token → receives signed cert + key + CA. **Blocked today** — RPC not on the mesh public allowlist (see [Module TLS Authentication](Module-TLS-Authentication)) |
 
 See [Module TLS Authentication](Module-TLS-Authentication) for the full architecture.
 

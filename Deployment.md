@@ -200,7 +200,7 @@ export MUXCORE_CLUSTER_JOIN_TOKEN="my-secret-cluster-token"
 1. New node dials seed nodes over TLS and calls `Join` (auto-join does **not** currently attach `x-cluster-join-token` metadata — set `join_token` for the seed’s expected auth story, but verify the client path before relying on token enforcement).
 2. Receives member list + leader ID and registers.
 3. Heartbeats every ~10s advertise that node’s module list.
-4. Eviction after ~30s without heartbeats; modules rediscover via `DiscoveryService.Members()` and re-register.
+4. Eviction after ~30s without heartbeats; the **leader** may resurrect orphaned tag modules (`ResurrectOrphan`). Modules do **not** self-reconnect by querying `DiscoveryService.Members()`. Departed-node worker tasks are marked Failed (`FailNodeTasks`).
 
 ---
 

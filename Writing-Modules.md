@@ -243,17 +243,19 @@ Every sidecar binary must:
 
 ## External Modules (Bootstrap Tokens)
 
-If your module runs **outside** core's sidecar manager (separate container, different machine), you cannot rely on auto-issued TLS certificates. Instead, use the `BootstrapRegister` RPC with a one-time token:
+If your module runs **outside** core's sidecar manager (separate container, different machine), you cannot rely on auto-issued TLS certificates. The designed path is `BootstrapRegister` with a one-time token:
 
 1. Generate a bootstrap token for your module on the core node
 2. Pass the token to your module (via env var, config file, or CLI flag)
 3. Your module calls `BootstrapRegister` to receive a signed certificate
 4. Your module reconnects with mTLS using the received credentials
 
+> **Implementation gap:** The RPC handler exists, but `BootstrapRegister` is **not** on the mesh public allowlist (`moduleRegistrationMethods` in `internal/grpcmesh/auth.go`), so under deny-by-default auth it is unreachable without an already-authenticated identity. Prefer core-spawned sidecars until that allowlist (or equivalent) lands. Details: [Module TLS Authentication](Module-TLS-Authentication).
+
 ```go
 regClient := modulev1.NewModuleRegistrationClient(conn)
 
-// Exchange bootstrap token for a signed certificate
+// Exchange bootstrap token for a signed certificate (blocked on public allowlist today — see gap note above)
 bootstrapResp, err := regClient.BootstrapRegister(ctx, &modulev1.BootstrapRegisterRequest{
     Token:    *bootstrapToken,
     ModuleId: *moduleID,
