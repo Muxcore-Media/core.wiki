@@ -95,7 +95,7 @@ func (m *Module) Info() contracts.ModuleInfo {
     return contracts.ModuleInfo{
         ID:        "media-transcoder",
         Name:      "FFmpeg Transcoder",
-        DependsOn: []string{"storage-local", "cache-redis"},
+        DependsOn: []string{"cache-redis"},
     }
 }
 ```
@@ -106,7 +106,7 @@ Core uses `Registry.StartupOrder()` to compute a dependency-respecting module in
 
 ```go
 order, err := reg.StartupOrder()
-// Returns ["storage-local", "cache-redis", "media-transcoder", ...]
+// Returns ["cache-redis", "media-transcoder", ...]
 ```
 
 Cyclic dependencies are detected and return an error.
@@ -116,7 +116,7 @@ Cyclic dependencies are detected and return an error.
 `Registry.DependencyGraph(id)` returns all modules that depend on a given module — useful for impact analysis before stopping or removing a module:
 
 ```go
-dependents, err := reg.DependencyGraph("storage-local")
+dependents, err := reg.DependencyGraph("cache-redis")
 // Returns ["media-transcoder", "media-movies", ...]
 ```
 

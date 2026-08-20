@@ -244,7 +244,7 @@ In Go HTTP middleware, the last wrapper applied executes first. The `rebuildChai
 
 ## Proxy Trust
 
-`X-Forwarded-For` is trusted only from configured proxy CIDRs (loopback by default: `127.0.0.0/8`, `::1/128`). Untrusted peers: XFF ignored; client IP is `RemoteAddr`. `X-Real-IP` is not used. Configure via `server.trusted_proxies` or `SetTrustedProxies(cidrs []string)`. Trusted CIDRs should name the immediate reverse-proxy hop(s).
+`X-Forwarded-For` is trusted only from configured proxy CIDRs (loopback by default: `127.0.0.0/8`, `::1/128`). Untrusted peers: XFF ignored; client IP is `RemoteAddr`. `X-Real-IP` is not used. Configure via `SetTrustedProxies(cidrs []string)` on the HTTP server API — there is no `server.trusted_proxies` config key yet, and `muxcored` does not wire custom CIDRs from config/env. Trusted CIDRs should name the immediate reverse-proxy hop(s).
 
 ## Configuration Loading
 
