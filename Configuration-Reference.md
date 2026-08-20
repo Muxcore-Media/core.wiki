@@ -32,6 +32,7 @@ Place `muxcore.json` in the working directory, or override the path with `MUXCOR
 | `write_timeout` | int | `15` | Write timeout in seconds |
 | `cert_file` | string | `""` | Path to TLS certificate PEM file |
 | `key_file` | string | `""` | Path to TLS private key PEM file |
+| `trusted_proxies` | []string | loopback only when empty | CIDRs whose `X-Forwarded-For` is trusted; also `MUXCORE_SERVER_TRUSTED_PROXIES` |
 
 ### `grpc`
 
@@ -149,6 +150,7 @@ All environment variables override their corresponding config file keys. Variabl
 | `MUXCORE_TLS_KEY` | `server.key_file` | deprecated alias |
 | `MUXCORE_SERVER_READ_TIMEOUT` | `server.read_timeout` | (seconds) |
 | `MUXCORE_SERVER_WRITE_TIMEOUT` | `server.write_timeout` | (seconds) |
+| `MUXCORE_SERVER_TRUSTED_PROXIES` | `server.trusted_proxies` | comma-separated CIDRs; empty = loopback only |
 
 ### gRPC
 

@@ -26,9 +26,8 @@ Authentication is **module-driven** — the core doesn't authenticate users dire
 | **API Tokens** | Scoped, revocable tokens for programmatic access (via auth modules) |
 | **OAuth/OIDC** ([`auth-oidc`](https://github.com/Muxcore-Media/auth-oidc)) | Authentik, Authelia, Keycloak, Google, GitHub — **shipped** |
 | **LDAP / Active Directory** | Planned (`auth-ldap` not bootstrapped yet) |
-| **Plex Auth** | Use your existing Plex account (when a plex auth module is installed) |
 
-Multiple auth modules can be active simultaneously. Your family uses Plex auth. Your scripts use API tokens. Your admin uses OIDC.
+Multiple auth modules can be active simultaneously. Your family uses local accounts. Your scripts use API tokens. Your admin uses OIDC.
 
 ### API Tokens
 
@@ -164,7 +163,7 @@ Client → Internet → Reverse Proxy (10.0.0.1) → MuxCore
                                                 ↑ trusts XFF only from 10.0.0.0/8
 ```
 
-Configure at runtime via `srv.SetTrustedProxies([]string{"10.0.0.0/8", "172.16.0.0/12"})`. There is **no** `server.trusted_proxies` config/env key yet — `muxcored` currently leaves the HTTP server on the loopback-only default. Trusted CIDRs should be the immediate reverse-proxy hop(s).
+Configure via `server.trusted_proxies` in `muxcore.json` (CIDR strings) or `MUXCORE_SERVER_TRUSTED_PROXIES` (comma-separated). Empty keeps the loopback-only default. `muxcored` calls `SetTrustedProxies` at HTTP server init. Trusted CIDRs should be the immediate reverse-proxy hop(s).
 
 ### WAL and Audit Integrity
 
@@ -288,7 +287,7 @@ TLS handshake → extract CN from client cert → verify against RegisterRequest
 | Path | How It Works |
 |------|-------------|
 | **Core-spawned** | Module manager issues cert automatically → passes via `--muxcore-tls-cert` / `--muxcore-tls-key` |
-| **External** | Designed: module calls `BootstrapRegister` with a one-time token → receives signed cert + key + CA. **Blocked today** — RPC not on the mesh public allowlist (see [Module TLS Authentication](Module-TLS-Authentication)) |
+| **External** | Module calls `BootstrapRegister` with a one-time token → receives signed cert + key + CA (`BootstrapRegister` is on the mesh public allowlist; the token is the auth) |
 
 See [Module TLS Authentication](Module-TLS-Authentication) for the full architecture.
 

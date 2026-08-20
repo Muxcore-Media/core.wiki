@@ -195,7 +195,7 @@ When a node dies:
 1. Surviving nodes evict it after 30s heartbeat timeout
 2. If the evicted node was the leader, re-election runs automatically
 3. Mesh stops routing calls to the dead node's modules
-4. Leader may resurrect orphaned tag modules on a surviving node; departed-node worker tasks are marked **Failed** via `FailNodeTasks` (not returned to Pending). Pending redelivery / `MaxRetries` apply on other paths (e.g. graceful pool shutdown / explicit `Reassign`), not on node-loss eviction.
+4. Leader may resurrect orphaned tag modules on a surviving node; departed-node worker tasks are released to Pending via `FailNodeTasks` for redispatch (failed only after `MaxRetries` when set).
 
 ### Cluster Events
 
@@ -245,7 +245,7 @@ In Go HTTP middleware, the last wrapper applied executes first. The `rebuildChai
 
 ## Proxy Trust
 
-`X-Forwarded-For` is trusted only from configured proxy CIDRs (loopback by default: `127.0.0.0/8`, `::1/128`). Untrusted peers: XFF ignored; client IP is `RemoteAddr`. `X-Real-IP` is not used. Configure via `SetTrustedProxies(cidrs []string)` on the HTTP server API — there is no `server.trusted_proxies` config key yet, and `muxcored` does not wire custom CIDRs from config/env. Trusted CIDRs should name the immediate reverse-proxy hop(s).
+`X-Forwarded-For` is trusted only from configured proxy CIDRs (loopback by default: `127.0.0.0/8`, `::1/128`). Untrusted peers: XFF ignored; client IP is `RemoteAddr`. `X-Real-IP` is not used. Configure via `server.trusted_proxies` / `MUXCORE_SERVER_TRUSTED_PROXIES` or `SetTrustedProxies(cidrs []string)`. Trusted CIDRs should name the immediate reverse-proxy hop(s).
 
 ## Configuration Loading
 

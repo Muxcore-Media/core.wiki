@@ -250,12 +250,12 @@ If your module runs **outside** core's sidecar manager (separate container, diff
 3. Your module calls `BootstrapRegister` to receive a signed certificate
 4. Your module reconnects with mTLS using the received credentials
 
-> **Implementation gap:** The RPC handler exists, but `BootstrapRegister` is **not** on the mesh public allowlist (`moduleRegistrationMethods` in `internal/grpcmesh/auth.go`), so under deny-by-default auth it is unreachable without an already-authenticated identity. Prefer core-spawned sidecars until that allowlist (or equivalent) lands. Details: [Module TLS Authentication](Module-TLS-Authentication).
+> **Note:** `BootstrapRegister` is on the mesh public allowlist; the one-time bootstrap token is the authentication. Prefer core-spawned sidecars when possible. Details: [Module TLS Authentication](Module-TLS-Authentication).
 
 ```go
 regClient := modulev1.NewModuleRegistrationClient(conn)
 
-// Exchange bootstrap token for a signed certificate (blocked on public allowlist today — see gap note above)
+// Exchange bootstrap token for a signed certificate
 bootstrapResp, err := regClient.BootstrapRegister(ctx, &modulev1.BootstrapRegisterRequest{
     Token:    *bootstrapToken,
     ModuleId: *moduleID,

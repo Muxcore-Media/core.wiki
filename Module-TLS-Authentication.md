@@ -49,7 +49,7 @@ External modules (not spawned by core — running in separate containers or on d
 4. Core validates the token (format, expiry, single-use, module ID match) and returns a signed certificate + key + CA cert
 5. The module reconnects with mTLS using the received credentials
 
-> **Implementation gap (2026-08):** The RPC handler exists, but `BootstrapRegister` is **not** listed in `moduleRegistrationMethods` (`internal/grpcmesh/auth.go`). With deny-by-default mesh auth it is unreachable without an already-authenticated identity (chicken-and-egg). Treat Path 2 as designed-but-blocked until that allowlist entry (or equivalent) lands.
+> **Path 2 status:** `BootstrapRegister` is on the mesh public allowlist (`moduleRegistrationMethods`). The one-time bootstrap token is the authentication for that RPC.
 
 **Token format:** `mct_<version>_<moduleID>_<hex>` (e.g., `mct_1_downloader-native-torrent_a1b2c3...`)
 

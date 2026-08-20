@@ -13,7 +13,7 @@ https://github.com/Muxcore-Media/spool
 The official MuxCore spool is maintained by the MuxCore team. All modules it lists are under the `Muxcore-Media` GitHub organization. When you run:
 
 ```bash
-muxcored --tag default
+muxcored --tag media
 ```
 
 you are loading the `default` tag from the official spool. Core fetches the tag definition, resolves the listed modules, and launches them.
