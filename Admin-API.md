@@ -24,7 +24,7 @@ Runtime management of spool configurations and tag-based module deployment. Use 
 
 ```json
 {
-  "tag_name": "media-stack",
+  "tag_name": "media",
   "spool_url": "https://github.com/Muxcore-Media/spool",
   "results": [
     {"module_id": "downloader-native-torrent", "spawned": true, "already_running": false, "error": ""},

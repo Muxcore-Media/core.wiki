@@ -197,7 +197,7 @@ export MUXCORE_CLUSTER_JOIN_TOKEN="my-secret-cluster-token"
 
 ### What happens
 
-1. New node contacts seed nodes and presents the join token.
+1. New node dials seed nodes over TLS and calls `Join` (auto-join does **not** currently attach `x-cluster-join-token` metadata — set `join_token` for the seed’s expected auth story, but verify the client path before relying on token enforcement).
 2. Receives member list + leader ID and registers.
 3. Heartbeats every ~10s advertise that node’s module list.
 4. Eviction after ~30s without heartbeats; modules rediscover via `DiscoveryService.Members()` and re-register.

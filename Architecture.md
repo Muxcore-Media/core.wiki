@@ -85,7 +85,7 @@ Modules communicate with core entirely through gRPC. Six services serve module-t
 | **ModuleRegistration** | `muxcore.module.v1` | `Register()`, `Unregister()`, `BootstrapRegister()` |
 | **DiscoveryService** | `muxcore.discovery.v1` | `FindByCapability()`, `FindByRole()`, `Resolve()`, `ListAll()`, `Members()`, `Watch()`, `Join()` |
 | **StorageService** | `muxcore.storage.v1` | `Put()` / `Get()` (streaming), `Delete()`, `Stat()`, `List()`, `Capabilities()` |
-| **EventService** | `muxcore.events.v1` | `Publish()`, `Subscribe()` (streaming), `Request()` |
+| **EventService** | `muxcore.events.v1` | `Publish()`, `Subscribe()` (streaming), `Request()`, `Replay()` (needs `MUXCORE_EVENT_JOURNAL_PATH`) |
 | **ModuleMesh** | `muxcore.mesh.v1` | `Call()`, `StreamCall()` |
 | **HealthService** | `muxcore.health.v1` | `Check()` (plus standard gRPC health probe) |
 
@@ -161,7 +161,7 @@ Modules are standalone binaries, not compile-time imports. Core spawns them as c
 1. Accept `--muxcore-mesh-addr` (default: `localhost:9090`)
 2. Accept `--muxcore-module-id` (its identifier)
 3. Connect to the gRPC mesh
-4. Call `ModuleRegistration.Register()` with JSON-serialized `ModuleInfo`
+4. Call `ModuleRegistration.Register()` with a structured protobuf `ModuleInfo` (SDK fills fields from `contracts.ModuleInfo` — not a JSON blob)
 5. Respond to SIGTERM/SIGINT for graceful shutdown
 6. Call `ModuleRegistration.Unregister()` on exit
 
@@ -270,7 +270,9 @@ kill -HUP $(pidof muxcored)
 
 **Safe changes** (applied immediately without restart):
 - Log level and format
-- Seed node list
+
+**Detected on reload but not applied** (restart required to take effect):
+- Seed node list — change is logged; core does not re-join cluster peers until restart
 
 **Unsafe changes** (logged as warnings; require restart):
 - Audit log path
@@ -293,6 +295,8 @@ Observability endpoints that **do** stay in core:
 | Endpoint | Gated by | Purpose |
 |----------|----------|---------|
 | `/health` | Always on | Liveness / readiness for load balancers |
+| `/version` | Always on | Build / version string |
+| `/api/v1/tasks*` | Worker pool present | List / get / cancel / reassign tasks |
 | `/metrics` | `MUXCORE_METRICS_ENABLE=true` | Prometheus scraping |
 | `/debug/pprof/*` | `MUXCORE_DEBUG_ENABLE=true` | Go runtime profiling |
 
