@@ -32,7 +32,7 @@ When `muxcored` starts, here's what happens in order:
 21. Set health checker combining core probes + module state
 22. Start HTTP server on :8080
 23. Start gRPC server on :9090
-24. Auto-join seed nodes (TLS required) — cluster CA distributed in JoinResponse
+24. Auto-join seed nodes (TLS required) — JoinResponse is membership only (no CA key distribution)
 25. Start heartbeat loop (10s interval, carries module list + cluster term)
 26. Start SIGHUP config-reload goroutine
 27. Wait for shutdown signal
@@ -195,7 +195,7 @@ When a node dies:
 1. Surviving nodes evict it after 30s heartbeat timeout
 2. If the evicted node was the leader, re-election runs automatically
 3. Mesh stops routing calls to the dead node's modules
-4. Leader may resurrect orphaned tag modules on a surviving node; departed-node worker tasks are released to Pending for redispatch (up to `MaxRetries`; exhausted retries fail)
+4. Leader may resurrect orphaned tag modules on a surviving node; departed-node worker tasks are marked **Failed** via `FailNodeTasks` (not returned to Pending). Pending redelivery / `MaxRetries` apply on other paths (e.g. graceful pool shutdown / explicit `Reassign`), not on node-loss eviction.
 
 ### Cluster Events
 
@@ -203,8 +203,9 @@ When a node dies:
 |-------|---------------|------|
 | Node Joined | `TYPE_NODE_JOINED` | New core joins the cluster |
 | Node Left | `TYPE_NODE_LEFT` | Core evicted (dead) or gracefully leaves |
-| Node Degraded | `TYPE_NODE_DEGRADED` | Node reports reduced capability |
 | Leader Changed | `TYPE_LEADER_CHANGED` | Election produces a new leader |
+
+`TYPE_NODE_DEGRADED` exists on the Go `Cluster.Events()` poll adapter (`pkg/contracts`) but is **not** emitted on `DiscoveryService.Watch()` today (Watch only JOINS / LEFT / LEADER_CHANGED).
 
 ### Connection Pooling
 

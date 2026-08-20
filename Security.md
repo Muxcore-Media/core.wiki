@@ -221,7 +221,7 @@ Or: `MUXCORE_CLUSTER_JOIN_TOKEN=my-sec...ken`
 
 ### Encryption at Rest
 
-Storage overlay modules handle encryption transparently. Data is encrypted before writing to any storage backend:
+Storage overlay / encryption modules can encrypt transparently **when an `EncryptionProvider` is registered and callers route through it**. Encryption is not a loom default for every Put:
 
 ```
 Module writes data → Encryption overlay encrypts → Storage backend stores ciphertext
@@ -253,7 +253,7 @@ Run **only one** module advertising the `secrets` capability per mesh.
 
 ### Data Redaction
 
-Sensitive data (emails, tokens, IP addresses) is automatically stripped from logs and audit trails:
+Sensitive data (emails, tokens, IP addresses) can be stripped from logs and audit trails **when a `DataRedactionProvider` module is registered** (e.g. `data-redaction-pattern`) and logging paths use it — not automatic for every slog/audit call out of the box:
 
 ```go
 safe := redaction.Redact(ctx, data, []string{"email", "token", "ip_address"})
@@ -296,7 +296,7 @@ See [Module TLS Authentication](Module-TLS-Authentication) for the full architec
 
 - **Cryptographic binding** — module identity is tied to a TLS certificate, not a self-declared header
 - **No shared secrets** — each module gets its own keypair, not a shared token
-- **Cluster-wide trust** — the same CA is distributed to all cluster nodes, so modules can move between nodes
+- **Cluster-wide trust** — every node must use the **same** CA material today (shared `ca_cert_dir` / files); join does **not** distribute the CA private key (see [Module TLS Authentication](Module-TLS-Authentication))
 - **Revocation by expiration** — module certificates expire after 365 days and must be renewed
 
 ---
