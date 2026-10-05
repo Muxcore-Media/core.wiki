@@ -1,6 +1,6 @@
 # Contributing to MuxCore
 
-**Thank you for considering contributing to MuxCore.** This guide covers development setup, contract contribution guidelines, and the PR process.
+**Thank you for considering contributing to MuxCore.** Development happens on GitHub at `https://github.com/Muxcore-Media`: clone, open PRs, and file issues there.
 
 ---
 
@@ -10,13 +10,17 @@
 
 - **Go 1.26.x** (see `go.mod`; currently `go 1.26.4`)
 - **protoc** + **protoc-gen-go** + **protoc-gen-go-grpc** (for proto changes)
-- **git** + **GitHub account**
+- **git** and a GitHub account
 
 ### Clone and Build
 
 ```bash
 git clone https://github.com/Muxcore-Media/core.git
 cd core
+
+export GOPRIVATE='github.com/Muxcore-Media/*'
+export GONOSUMDB='github.com/Muxcore-Media/*'
+
 go build ./...
 ```
 
@@ -27,6 +31,8 @@ make test
 # or full gate:
 make ci
 ```
+
+CI: `.github/workflows/ci.yml` on GitHub Actions (`runs-on: ubuntu-latest`); it is the merge gate.
 
 ### Lint
 
@@ -83,6 +89,8 @@ Before adding a new contract to `pkg/contracts/`:
 
 Modules are standalone binaries, not compile-time imports. See [Writing Modules](Writing-Modules) for the sidecar pattern. Reference implementation: [downloader-native-torrent](https://github.com/Muxcore-Media/downloader-native-torrent).
 
+Each module repo carries its own `.github/workflows/ci.yml`.
+
 ---
 
 ## PR Process
@@ -117,7 +125,7 @@ Examples:
 
 ### Review
 
-All PRs require review. CI must pass (build + test + lint). Doc-only PRs still require CI green.
+All PRs require review. GitHub Actions CI must pass (build + test + lint). Doc-only PRs still require CI green.
 
 ### Merging
 
@@ -127,16 +135,18 @@ Squash-merge to `master`. Branch protection requires PRs, blocks force push, blo
 
 ## Documentation
 
-### Wiki
+### Wiki (`muxcore-docs`)
 
-The wiki at `github.com/Muxcore-Media/core.wiki` is the primary user-facing documentation. When adding or changing a feature:
+Committed wiki markdown lives in **`muxcore-docs/wiki/`** in the umbrella workspace (or the `Muxcore-Media/muxcore-docs` GitHub repo). When adding or changing a feature:
 
-1. Update the relevant wiki page
+1. Update the relevant wiki page under `muxcore-docs/wiki/`
 2. If it's a new contract, add it to the Contracts page
 3. If it's a new config option, add it to the Configuration Reference
-4. Update the Roadmap if applicable
+4. Point Roadmap/Tasks stubs at workspace [`MASTER-ROADMAP.md`](https://github.com/Muxcore-Media/umbrella/blob/main/MASTER-ROADMAP.md) — do not maintain parallel checkbox lists
 
-Wiki changes are pushed directly to the wiki repo's `master` branch.
+Rebuild the static site: `cd muxcore-docs && npm ci && make build && npm test`.
+
+**Public consumer path (later):** GitHub wiki (`core.wiki`) and GitHub Pages (`.github/workflows/pages.yml`) mirror the committed snapshot — they are not the origin documentation workflow.
 
 ### Code Documentation
 
